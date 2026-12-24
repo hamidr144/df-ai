@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dfhack_shared.h"
+#include "df/coord.h"
 #include "json/json.h"
 
 #include <algorithm>
@@ -243,15 +244,12 @@ static inline bool apply_unhandled_properties(Json::Value & data, const std::str
     return false;
 }
 
-template<typename T>
-static bool df_ai_find_enum_item(T *var, const std::string & name, T count)
+template<typename T, typename F>
+static bool df_ai_find_enum_item(T *var, const std::string & name, T count, F && to_name)
 {
-    std::ostringstream scratch;
     for (T i = T(); i < count; i = (T)(i + 1))
     {
-        scratch.str(std::string());
-        scratch << i;
-        if (scratch.str() == name)
+        if (to_name(i) == name)
         {
             *var = i;
             return true;
@@ -272,9 +270,10 @@ static bool df_ai_find_enum_item(T *var, const std::string & name, T count)
         }; \
     } \
     std::ostream & operator <<(std::ostream & stream, prefix ## _ ## name :: name name ); \
+    inline std::string df_ai_enum_name_ ## prefix ## _ ## name (prefix ## _ ## name :: name v) { std::ostringstream scratch; scratch << v; return scratch.str(); } \
     namespace DFHack \
     { \
-        template<> inline bool find_enum_item< prefix ## _ ## name :: name >( prefix ## _ ## name :: name *var, const std::string & name) { return df_ai_find_enum_item(var, name, prefix ## _ ## name :: _ ## prefix ## _ ## name ## _count); } \
+        template<> inline bool find_enum_item< prefix ## _ ## name :: name >( prefix ## _ ## name :: name *var, const std::string & name) { return df_ai_find_enum_item(var, name, prefix ## _ ## name :: _ ## prefix ## _ ## name ## _count, df_ai_enum_name_ ## prefix ## _ ## name); } \
     }
 
 #define BEGIN_IMPLEMENT_ENUM(prefix, name) \

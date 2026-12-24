@@ -3,7 +3,7 @@
 #include "dfhack_shared.h"
 #include "room.h"
 #include "plan_priorities.h"
-#include "stocks.h"
+#include "watch.h"
 #include "variable_string.h"
 
 #include "json/json.h"
@@ -76,6 +76,9 @@ struct room_base
         variable_string comment;
 
         df::coord min, max;
+        // Templates use negative relative offsets, so min.isValid() cannot
+        // distinguish "unset" from "set to a negative coordinate".
+        bool has_bounds;
 
         std::vector<roomindex_t> accesspath;
         std::vector<layoutindex_t> layout;

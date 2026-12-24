@@ -17,6 +17,7 @@ room_base::room_t::room_t() :
     comment(),
     min(),
     max(),
+    has_bounds(false),
     accesspath(),
     layout(),
     level(-1),
@@ -103,7 +104,7 @@ bool room_base::room_t::apply(Json::Value data, std::string & error, bool allow_
         return false;
     }
 
-    if (!min.isValid())
+    if (!has_bounds)
     {
         if (data.isMember("min"))
         {
@@ -153,6 +154,8 @@ bool room_base::room_t::apply(Json::Value data, std::string & error, bool allow_
             error = "min.z > max.z";
             return false;
         }
+
+        has_bounds = true;
 
         if (data.isMember("exits"))
         {

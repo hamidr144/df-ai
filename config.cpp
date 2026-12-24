@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <sstream>
 
 #include "json/json.h"
 
@@ -41,6 +42,11 @@ Config::Config() :
 
 void Config::load(color_ostream & out)
 {
+    // Clean-profile tolerance: a missing dfhack-config/df-ai.json (or a
+    // missing dfhack-config directory) is not an error. The constructor
+    // defaults are kept and nothing is written back here -- save() is the
+    // only path that creates/updates the file, and it is only called by
+    // explicit config changes. Do not add a write on first load.
     std::ifstream f(config_name);
     if (f.good())
     {
@@ -218,4 +224,25 @@ DFAI_DEBUG_CATEGORIES
     {
         out << "failed to write " << config_name << std::endl;
     }
+}
+
+// Status-only helpers.
+// They are read-only probes: opening an ifstream never creates the file,
+// so reporting presence cannot write unexpected state on a clean
+// profile. They issue no orders, synthetic input, dfplex traffic or
+// persistence, and they do not call load()/save().
+bool dfai_config_file_present()
+{
+    std::ifstream f(config_name);
+    return f.good();
+}
+
+std::string dfai_config_status_summary(const Config & cfg)
+{
+    std::ostringstream str;
+    str << "config file: " << config_name << " (" << (dfai_config_file_present() ? "present" : "missing, defaults in use") << ")";
+    str << ", allow_pause: " << (cfg.allow_pause ? "yes" : "no");
+    str << ", write_console: " << (cfg.write_console ? "yes" : "no");
+    str << ", write_log: " << (cfg.write_log ? "yes" : "no");
+    return str.str();
 }

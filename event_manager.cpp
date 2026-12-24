@@ -654,4 +654,35 @@ void EventManager::onstatechange(color_ostream & out, state_change_event event)
     }
 }
 
+// status-only helper. event_manager.cpp is intentionally excluded
+// from the build (see CMakeLists.txt), so this is not compiled
+// yet; it is added here so the next step can report event/tick progress
+// without first restoring any AI behaviour. It is read-only: map/world
+// readiness comes from Core, pause/year/tick from the DF globals, and
+// the exclusive-callback state from the existing public status().
+// It issues no orders, synthetic input, dfplex traffic or persistence,
+// and it registers no callbacks.
+std::string dfai_event_status_summary(const EventManager & manager)
+{
+    constexpr int32_t yearlen = 12 * 28 * 1200;
+    const int32_t year = cur_year ? *cur_year : -1;
+    const int32_t tick = cur_year_tick ? *cur_year_tick : -1;
+    const int32_t tick_percent = (tick >= 0 && yearlen > 0) ? (tick * 100 / yearlen) : -1;
+
+    std::ostringstream str;
+    str << "map: " << (Core::getInstance().isMapLoaded() ? "loaded" : "not loaded");
+    str << ", world: " << (Core::getInstance().isWorldLoaded() ? "loaded" : "not loaded");
+    str << ", paused: " << (pause_state && *pause_state ? "yes" : "no");
+    if (year >= 0 && tick >= 0)
+    {
+        str << ", year " << year << ", tick " << tick << " (" << tick_percent << "% of year)";
+    }
+    else
+    {
+        str << ", year/tick: unavailable";
+    }
+    str << ", events: " << manager.status();
+    return str.str();
+}
+
 // vim: et:sw=4:ts=4

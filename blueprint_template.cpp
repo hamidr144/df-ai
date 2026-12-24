@@ -1,4 +1,3 @@
-#include "ai.h"
 #include "blueprint.h"
 
 bool blueprint_plan_template::apply(Json::Value data, std::string & error)

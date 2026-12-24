@@ -40,37 +40,36 @@ template<typename T>
 void load_objects(color_ostream & out, const std::string & subtype, std::function<void(const std::string & type, const std::string & name, T *t)> store)
 {
     std::string error;
-    std::vector<std::string> types;
-    if (!Filesystem::listdir("df-ai-blueprints/rooms/" + subtype, types))
+    std::vector<std::filesystem::path> types;
+    if (!Filesystem::listdir(std::filesystem::path("df-ai-blueprints/rooms/") / subtype, types))
     {
         for (auto & type : types)
         {
-            if (type.find('.') != std::string::npos)
+            if (type.has_extension())
             {
                 continue;
             }
 
-            std::vector<std::string> names;
-            if (!Filesystem::listdir("df-ai-blueprints/rooms/" + subtype + "/" + type, names))
+            std::vector<std::filesystem::path> names;
+            if (!Filesystem::listdir(std::filesystem::path("df-ai-blueprints/rooms/") / subtype / type, names))
             {
                 for (auto & name : names)
                 {
-                    auto ext = name.rfind(".json");
-                    if (ext == std::string::npos || ext != name.size() - strlen(".json"))
+                    if (name.extension() != ".json")
                     {
                         continue;
                     }
 
-                    std::string path = "df-ai-blueprints/rooms/" + subtype + "/" + type + "/" + name;
-                    std::string base_name = name.substr(0, ext);
+                    std::string path = (std::filesystem::path("df-ai-blueprints/rooms/") / subtype / type / name).string();
+                    std::string base_name = name.stem().string();
 
-                    if (auto t = load_json<T>(path, type, base_name, error))
+                    if (auto t = load_json<T>(path, type.string(), base_name, error))
                     {
-                        store(type, base_name, t);
+                        store(type.string(), base_name, t);
                     }
                     else
                     {
-                        out.printerr("%s\n", error.c_str());
+                        out.printerr("{}\n", error);
                     }
                 }
             }
@@ -84,7 +83,7 @@ blueprints_t::blueprints_t(color_ostream & out) : is_valid(true)
     {
         is_valid = false;
         out.printerr("The df-ai-blueprints folder is missing! Download it from https://github.com/BenLubar/df-ai/releases to use the new scriptable blueprint system.\n");
-        out.printerr("The df-ai-blueprints folder should be inside %s.\n", Filesystem::getcwd().c_str());
+        out.printerr("The df-ai-blueprints folder should be inside {}.\n", Filesystem::getcwd().string());
         return;
     }
 
@@ -107,12 +106,12 @@ blueprints_t::blueprints_t(color_ostream & out) : is_valid(true)
         if (type.second.first.empty())
         {
             is_valid = false;
-            out.printerr("%s: no templates\n", type.first.c_str());
+            out.printerr("{}: no templates\n", type.first);
         }
         if (type.second.second.empty())
         {
             is_valid = false;
-            out.printerr("%s: no instances\n", type.first.c_str());
+            out.printerr("{}: no instances\n", type.first);
         }
         for (auto tmpl : type.second.first)
         {
@@ -127,14 +126,14 @@ blueprints_t::blueprints_t(color_ostream & out) : is_valid(true)
                 if (!rb->apply(error))
                 {
                     is_valid = false;
-                    out.printerr("%s + %s: %s\n", tmpl.first.c_str(), inst.first.c_str(), error.c_str());
+                    out.printerr("{} + {}: {}\n", tmpl.first, inst.first, error);
                     delete rb;
                     continue;
                 }
                 if (rb->warn(error))
                 {
                     is_valid = false;
-                    out.printerr("%s + %s: %s\n", tmpl.first.c_str(), inst.first.c_str(), error.c_str());
+                    out.printerr("{} + {}: {}\n", tmpl.first, inst.first, error);
                 }
                 rbs.push_back(rb);
             }
@@ -146,27 +145,26 @@ blueprints_t::blueprints_t(color_ostream & out) : is_valid(true)
         }
     }
 
-    std::vector<std::string> names;
+    std::vector<std::filesystem::path> names;
     if (!Filesystem::listdir("df-ai-blueprints/plans", names))
     {
         for (auto & name : names)
         {
-            auto ext = name.rfind(".json");
-            if (ext == std::string::npos || ext != name.size() - strlen(".json"))
+            if (name.extension() != ".json")
             {
                 continue;
             }
 
-            std::string path = "df-ai-blueprints/plans/" + name;
+            std::string path = (std::filesystem::path("df-ai-blueprints/plans/") / name).string();
 
-            if (auto plan = load_json<blueprint_plan_template>(path, "plan", name.substr(0, ext), error))
+            if (auto plan = load_json<blueprint_plan_template>(path, "plan", name.stem().string(), error))
             {
-                plans[name.substr(0, ext)] = plan;
+                plans[name.stem().string()] = plan;
             }
             else
             {
                 is_valid = false;
-                out.printerr("%s\n", error.c_str());
+                out.printerr("{}\n", error);
             }
         }
     }

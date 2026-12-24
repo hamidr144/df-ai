@@ -16,13 +16,6 @@
 REQUIRE_GLOBAL(plotinfo);
 REQUIRE_GLOBAL(world);
 
-#define BEGIN_ENUM BEGIN_IMPLEMENT_ENUM
-#define ENUM_ITEM IMPLEMENT_ENUM_ITEM
-#define END_ENUM END_IMPLEMENT_ENUM
-ROOM_ENUMS
-#undef BEGIN_ENUM
-#undef ENUM_ITEM
-#undef END_ENUM
 
 room::room(room_type::type type, df::coord mins, df::coord maxs, std::string comment) :
     status(room_status::plan),

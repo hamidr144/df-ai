@@ -11,6 +11,8 @@
 #include "modules/Gui.h"
 #include "modules/Screen.h"
 
+#include <sstream>
+
 #include "df/enabler.h"
 #include "df/viewscreen_dwarfmodest.h"
 //#include "df/viewscreen_movieplayerst.h"
@@ -23,6 +25,8 @@ REQUIRE_GLOBAL(enabler);
 REQUIRE_GLOBAL(pause_state);
 REQUIRE_GLOBAL(plotinfo);
 REQUIRE_GLOBAL(world);
+REQUIRE_GLOBAL(cur_year);
+REQUIRE_GLOBAL(cur_year_tick);
 
 AI::AI() :
     rng{ 0 },
@@ -330,4 +334,34 @@ BOOST_NOINLINE std::ostream & dfai_debug_log()
     }
 
     return log;
+}
+
+// status-only helper. ai.cpp is intentionally excluded from the
+// build (see CMakeLists.txt), so this is not compiled yet; it is
+// added here so the next step can wire it into `ai` status reporting
+// without first restoring any AI behaviour. It is read-only: map/world
+// readiness comes from Core, the citizen count from the
+// already-maintained Population set, and tick progress from the DF
+// year/tick globals. It issues no orders, synthetic input, dfplex
+// traffic or persistence, and it does not consult any dwarfAI global.
+std::string dfai_status_summary(const AI & ai)
+{
+    constexpr int32_t yearlen = 12 * 28 * 1200;
+    const int32_t year = cur_year ? *cur_year : -1;
+    const int32_t tick = cur_year_tick ? *cur_year_tick : -1;
+    const int32_t tick_percent = (tick >= 0 && yearlen > 0) ? (tick * 100 / yearlen) : -1;
+
+    std::ostringstream str;
+    str << "map: " << (Core::getInstance().isMapLoaded() ? "loaded" : "not loaded");
+    str << ", world: " << (Core::getInstance().isWorldLoaded() ? "loaded" : "not loaded");
+    str << ", citizens: " << ai.pop.citizen.size();
+    if (year >= 0 && tick >= 0)
+    {
+        str << ", year " << year << ", tick " << tick << " (" << tick_percent << "% of year)";
+    }
+    else
+    {
+        str << ", year/tick: unavailable";
+    }
+    return str.str();
 }

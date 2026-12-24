@@ -104,6 +104,7 @@
 		"default": ""
 	},
 	"stocks_goal_need_or_track": {
+		"id": "#stocks_goal_need_or_track",
 		"type": "object",
 		"anyOf": [
 			{
@@ -124,6 +125,7 @@
 		"additionalProperties": false
 	},
 	"stocks_goal_need_watch_or_track": {
+		"id": "#stocks_goal_need_watch_or_track",
 		"type": "object",
 		"anyOf": [
 			{
@@ -157,6 +159,7 @@
 		"additionalProperties": false
 	},
 	"stocks_goal_watch_or_track": {
+		"id": "#stocks_goal_watch_or_track",
 		"type": "object",
 		"anyOf": [
 			{
@@ -173,6 +176,7 @@
 		"additionalProperties": false
 	},
 	"stocks_goal_track_only": {
+		"id": "#stocks_goal_track_only",
 		"type": "object",
 		"properties": {
 			"track_only": {
