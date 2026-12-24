@@ -41,12 +41,21 @@ SET(PROJECT_SRCS
     plan.h
     plan_task.cpp
     plan_find.cpp
+    plan_construct.cpp
+    plan_assign.cpp
+    plan_manager.cpp
     plan_setup.cpp
     plan_setup.h
     plan_setup_blueprint.cpp
     plan_priorities.h
     population.cpp
     population.h
+    stocks.cpp
+    stocks.h
+    stocks_update.cpp
+    stocks_farm.cpp
+    stocks_manager.cpp
+    stocks_trees.cpp
     room.cpp
     room.h
     blueprint.cpp

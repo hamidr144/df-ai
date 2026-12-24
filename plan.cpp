@@ -39,7 +39,12 @@ Plan::Plan(AI & ai) :
     setup_attempts(0),
     last_update_tick(-1),
     last_setup_attempt_tick(-1),
-    blocked_reason()
+    blocked_reason(),
+    dig_order(),
+    dig_next(0),
+    queued_construction(),
+    queued_furniture(),
+    blocked_construction_count(0)
 {
     categorize_all();
 }
@@ -153,6 +158,7 @@ bool Plan::setup_blueprint(color_ostream & out)
     }
 
     categorize_all();
+    build_dig_order();
     setup_done = true;
     blocked_reason.clear();
     ai.debug(out, "layout selected: " + setup.get_selected_plan());
@@ -175,11 +181,6 @@ std::string Plan::status()
         s << " [attempts " << setup_attempts << "/" << kMaxSetupAttempts << "]";
         return s.str();
     }
-    if (single_room_done && selected_room)
-    {
-        s << "plan: single room dug: " << AI::describe_room(selected_room);
-        return s.str();
-    }
     if (layout_rejected)
     {
         s << "plan: layout rejected";
@@ -194,8 +195,29 @@ std::string Plan::status()
         s << "plan: layout selected (" << rooms_and_corridors.size() << " rooms), selecting one reachable room";
         return s.str();
     }
+    int32_t dug = 0;
+    int32_t built = 0;
+    for (room *r : rooms_and_corridors)
+    {
+        if (r->status == room_status::dug || r->status == room_status::finished)
+        {
+            dug++;
+            if (construction_complete(r) && furniture_complete(r))
+            {
+                built++;
+            }
+        }
+    }
     s << "plan: digging: " << AI::describe_room(selected_room)
-      << " (status " << selected_room->status << ")";
+      << " (status " << selected_room->status << ")"
+      << ", dug " << dug << "/" << rooms_and_corridors.size()
+      << ", built " << built
+      << ", queued construction " << queued_construction.size()
+      << ", queued furniture " << queued_furniture.size();
+    if (blocked_construction_count > 0)
+    {
+        s << ", construction blocked (" << blocked_construction_count << " rooms)";
+    }
     return s.str();
 }
 
@@ -263,6 +285,47 @@ void Plan::categorize_all()
         for (auto f : r->layout)
         {
             room_by_z[r->min.z + f->pos.z].insert(r);
+        }
+    }
+}
+
+void Plan::build_dig_order()
+{
+    dig_order.clear();
+    dig_next = 0;
+    queued_construction.clear();
+    queued_furniture.clear();
+    blocked_construction_count = 0;
+    if (!fort_entrance || rooms_and_corridors.empty())
+    {
+        return;
+    }
+    // Breadth-first from the entrance over the reverse of accesspath
+    // (accesspath points child -> parent), so parents are dug
+    // before the rooms that depend on them.
+    std::map<room *, std::vector<room *>> children;
+    for (room *r : rooms_and_corridors)
+    {
+        for (room *parent : r->accesspath)
+        {
+            children[parent].push_back(r);
+        }
+    }
+    std::set<room *> visited;
+    std::vector<room *> queue;
+    queue.push_back(fort_entrance);
+    visited.insert(fort_entrance);
+    while (!queue.empty())
+    {
+        room *r = queue.front();
+        queue.erase(queue.begin());
+        dig_order.push_back(r);
+        for (room *child : children[r])
+        {
+            if (child && visited.insert(child).second)
+            {
+                queue.push_back(child);
+            }
         }
     }
 }

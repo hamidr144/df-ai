@@ -2,10 +2,22 @@
 #include "debug.h"
 #include "plan.h"
 
-#include "modules/Maps.h"
+#include <algorithm>
+#include <cstdlib>
 
+#include "modules/Job.h"
+#include "modules/Maps.h"
+#include "modules/Units.h"
+
+#include "df/building.h"
+#include "df/general_ref.h"
 #include "df/global_objects.h"
+#include "df/item.h"
+#include "df/job.h"
+#include "df/job_skill.h"
 #include "df/tile_designation.h"
+#include "df/unit.h"
+#include "df/unit_labor.h"
 #include "df/world.h"
 
 REQUIRE_GLOBAL(cur_year);
@@ -44,7 +56,7 @@ void Plan::update(color_ostream & out)
         setup_blueprint(out);
     }
 
-    if (!setup_done || single_room_done || layout_rejected)
+    if (!setup_done || layout_rejected)
     {
         return;
     }
@@ -61,12 +73,27 @@ void Plan::update(color_ostream & out)
         }
     }
 
-    // Monitor the one designated room. Completion requires the whole
-    // access chain dug, not just the target: the target can open up
-    // through a route that bypasses its chain (e.g. dug from above).
+    // Monitor the currently designated room. Completion requires the
+    // whole access chain dug, not just the target: the target can
+    // open up through a route that bypasses its chain (e.g. dug
+    // from above). Construction starts only once the first room
+    // (single_room_done) is dug.
     if (selected_room->status != room_status::dig)
     {
-        return;
+        // Already dug (or finished): advance to the next room. If a
+        // new room is now being dug, skip chain monitoring for it
+        // this update; construction of dug rooms still runs below.
+        dig_next_room(out);
+        if (!selected_room || selected_room->status != room_status::dig)
+        {
+            if (single_room_done)
+            {
+                ensure_manager(out);
+                progress_construction(out);
+                assign(out);
+            }
+            return;
+        }
     }
     std::vector<room *> chain;
     std::set<room *> seen;
@@ -88,20 +115,297 @@ void Plan::update(color_ostream & out)
     if (all_dug)
     {
         selected_room->status = room_status::dug;
-        single_room_done = true;
-        ai.debug(out, "single room dug: " + AI::describe_room(selected_room));
+        if (!single_room_done)
+        {
+            single_room_done = true;
+            ai.debug(out, "single room dug: " + AI::describe_room(selected_room));
+        }
+        else
+        {
+            ai.debug(out, "room dug: " + AI::describe_room(selected_room));
+        }
+        // Advance to the next room in dig_order, then let
+        // construction progress below.
+        dig_next_room(out);
+    }
+    else
+    {
+        // Postings for this chain may sit unclaimed while dwarves
+        // cycle through desire jobs; force one assignment per
+        // update (throttled by kUpdateIntervalTicks).
+        assign_dig_jobs(out);
+        // Designations can be cancelled (damp stone, cave-in). Only
+        // restore a cancelled designation on a tile that is still a
+        // wall; never re-designate a tile that is already dug or
+        // still designated.
+        for (room *r : chain)
+        {
+            if (r->status == room_status::dig && has_undesignated_wall(r))
+            {
+                ai.debug(out, "re-designating cancelled dig square in " + AI::describe_room(r));
+                r->dig();
+            }
+        }
+    }
+
+    if (single_room_done)
+    {
+        ensure_manager(out);
+        progress_construction(out);
+        assign(out);
+    }
+}
+
+bool Plan::dig_next_room(color_ostream & out)
+{
+    if (!setup_done || layout_rejected || dig_order.empty())
+    {
+        return false;
+    }
+    // Skip rooms already dug/finished or already designated; this
+    // also makes dig_next_room() safe to call after each completion.
+    while (dig_next < dig_order.size())
+    {
+        room *r = dig_order[dig_next++];
+        if (r == fort_entrance || r->outdoor || r->type == room_type::corridor ||
+            r->status != room_status::plan || r->queue_dig)
+        {
+            continue;
+        }
+        if (!validate_room(out, r))
+        {
+            // An invalid room blocks this layout; do not dig it and
+            // do not fall through to a later room silently.
+            layout_rejected = true;
+            ai.debug(out, "blocked: " + blocked_reason);
+            return false;
+        }
+        selected_room = r;
+        std::vector<room *> chain;
+        std::set<room *> seen;
+        collect_access_chain(r, chain, seen);
+        bool chain_dug = true;
+        for (room *c : chain)
+        {
+            std::ostringstream reason;
+            if (!c->is_dug(reason))
+            {
+                chain_dug = false;
+                break;
+            }
+        }
+        if (chain_dug)
+        {
+            r->status = room_status::dug;
+            if (!single_room_done)
+            {
+                single_room_done = true;
+                ai.debug(out, "single room already dug: " + AI::describe_room(r));
+            }
+            return dig_next_room(out);
+        }
+        for (room *c : chain)
+        {
+            if (c->status != room_status::plan || c->queue_dig)
+            {
+                continue;
+            }
+            c->queue_dig = true;
+            c->status = room_status::dig;
+            c->dig();
+        }
+        ai.debug(out, "digging room: " + AI::describe_room(r));
+        return true;
+    }
+    return false;
+}
+
+namespace
+{
+int32_t max_norm_distance(df::coord a, df::coord b)
+{
+    int32_t dx = std::abs(int32_t(a.x) - int32_t(b.x));
+    int32_t dy = std::abs(int32_t(a.y) - int32_t(b.y));
+    int32_t dz = std::abs(int32_t(a.z) - int32_t(b.z));
+    return std::max(dx, std::max(dy, dz));
+}
+} // namespace
+
+void Plan::assign_dig_jobs(color_ostream & out)
+{
+    if (!selected_room || !world)
+    {
+        return;
+    }
+    std::vector<room *> chain;
+    std::set<room *> seen;
+    collect_access_chain(selected_room, chain, seen);
+
+    // First genuinely unclaimed MINING posting inside the chain.
+    // posting_index != -1 alone does not prove a job is unclaimed:
+    // addWorker() does not check for an existing UNIT_WORKER ref, so
+    // a claimed-but-posted job would get a duplicate worker. Skip
+    // suspended / item_lost jobs (vanilla will not claim them) and
+    // non-MINING Digging-class jobs such as CarveFortification
+    // (CUT_STONE). Job pos z is the tile above the wall for
+    // downward stairs/ramps, hence max.z + 1.
+    df::job *target = nullptr;
+    for (auto job : world->jobs.list)
+    {
+        if (!job || job->posting_index == -1 ||
+            job->flags.bits.suspend || job->flags.bits.item_lost ||
+            ENUM_ATTR(job_type, type, job->job_type) != job_type_class::Digging ||
+            ENUM_ATTR(job_type, skill, job->job_type) != job_skill::MINING)
+        {
+            continue;
+        }
+        bool has_worker = false;
+        for (auto ref : job->general_refs)
+        {
+            if (ref && ref->getType() == general_ref_type::UNIT_WORKER)
+            {
+                has_worker = true;
+                break;
+            }
+        }
+        if (has_worker)
+        {
+            continue;
+        }
+        for (room *r : chain)
+        {
+            bool in_rect = job->pos.x >= r->min.x && job->pos.x <= r->max.x &&
+                           job->pos.y >= r->min.y && job->pos.y <= r->max.y &&
+                           job->pos.z >= r->min.z && job->pos.z <= r->max.z + 1;
+            // Layout tiles may sit one step outside min..max (e.g.
+            // a door at max.x+1); room::dig() designates those too.
+            bool in_layout = false;
+            if (!in_rect)
+            {
+                for (auto *f : r->layout)
+                {
+                    if (f->dig != tile_dig_designation::No && r->min + f->pos == job->pos)
+                    {
+                        in_layout = true;
+                        break;
+                    }
+                }
+            }
+            if (in_rect || in_layout)
+            {
+                target = job;
+                break;
+            }
+        }
+        if (target)
+        {
+            break;
+        }
+    }
+    if (!target)
+    {
         return;
     }
 
-    // Designations can be cancelled (damp stone, cave-in). Only restore
-    // a cancelled designation on a tile that is still a wall; never
-    // re-designate a tile that is already dug or still designated.
-    for (room *r : chain)
+    df::unit *best = nullptr;
+    int32_t best_dist = 0;
+    for (auto u : world->units.active)
     {
-        if (r->status == room_status::dig && has_undesignated_wall(r))
+        // No pickaxe-in-inventory requirement: Population grants
+        // MINE only to dwarves without CUTWOOD, so they are free
+        // to fetch a pickaxe for the job. (Requiring a carried
+        // pickaxe made this never fire: embarking dwarves arrive
+        // carrying axes, with pickaxes loose on the ground.)
+        if (!u || !Units::isCitizen(u) || Units::isBaby(u) || !Units::isActive(u) ||
+            u->job.current_job || !u->status.labors[unit_labor::MINE])
         {
-            ai.debug(out, "re-designating cancelled dig square in " + AI::describe_room(r));
-            r->dig();
+            continue;
+        }
+        int32_t dist = max_norm_distance(u->pos, target->pos);
+        if (!best || dist < best_dist)
+        {
+            best = u;
+            best_dist = dist;
+        }
+    }
+    if (!best)
+    {
+        return;
+    }
+    if (Job::addWorker(target, best))
+    {
+        ai.debug(out, "assigned dig job at (" + std::to_string(target->pos.x) + ", " +
+                          std::to_string(target->pos.y) + ", " +
+                          std::to_string(target->pos.z) + ") to unit " +
+                          std::to_string(best->id));
+    }
+}
+
+void Plan::progress_construction(color_ostream & out)
+{
+    // 1. Retire queued work that is now verified complete by build
+    //    stage (queued != completed: a building counts only when
+    //    getBuildStage() == getMaxBuildStage()).
+    for (auto it = queued_construction.begin(); it != queued_construction.end();)
+    {
+        if (construction_complete(*it))
+        {
+            it = queued_construction.erase(it);
+        }
+        else
+        {
+            ++it;
+        }
+    }
+    for (auto it = queued_furniture.begin(); it != queued_furniture.end();)
+    {
+        df::building *bld = df::building::find((*it)->bld_id);
+        if (bld && bld->getBuildStage() == bld->getMaxBuildStage())
+        {
+            it = queued_furniture.erase(it);
+        }
+        else
+        {
+            ++it;
+        }
+    }
+    blocked_construction_count = 0;
+    // 2. Queue primary buildings for dug rooms that have none yet.
+    for (room *r : rooms_and_corridors)
+    {
+        if (r->status != room_status::dug || r == fort_entrance || r->outdoor ||
+            r->type == room_type::corridor || queued_construction.count(r))
+        {
+            continue;
+        }
+        bool has_primary = r->type == room_type::stockpile || r->type == room_type::workshop ||
+                           r->type == room_type::furnace || r->type == room_type::farmplot;
+        if (has_primary && construction_complete(r) && furniture_complete(r))
+        {
+            continue;
+        }
+        if (has_primary && r->bld_id == -1)
+        {
+            std::ostringstream reason;
+            if (!construct_room(out, r, reason))
+            {
+                blocked_construction_count++;
+                ai.debug(out, "construction blocked for " + AI::describe_room(r) + ": " + reason.str());
+                continue;
+            }
+            queued_construction.insert(r);
+        }
+        // Primary building queued/built: attempt furniture and
+        // farm planting. Furnish again on later updates until all
+        // slots are complete (materials may arrive later).
+        furnish_room(out, r);
+        if (r->type == room_type::farmplot && construction_complete(r))
+        {
+            ai.stocks.farmplot(out, r);
+        }
+        if (construction_complete(r) && furniture_complete(r))
+        {
+            r->status = room_status::finished;
         }
     }
 }
@@ -230,106 +534,21 @@ bool Plan::select_and_dig(color_ostream & out)
     {
         return single_room_done;
     }
-    if (!fort_entrance || rooms_and_corridors.empty())
+    if (!fort_entrance || rooms_and_corridors.empty() || dig_order.empty())
     {
         blocked_reason = "no fort entrance in selected layout";
         layout_rejected = true;
         return false;
     }
-
-    // Breadth-first from the entrance over the reverse of accesspath.
-    // accesspath points child -> parent (PlanSetup::add appends the
-    // parent to each new room), so following it forward from the
-    // entrance reaches only the entrance itself.
-    std::map<room *, std::vector<room *>> children;
-    for (room *r : rooms_and_corridors)
+    if (!dig_next_room(out))
     {
-        for (room *parent : r->accesspath)
+        if (!layout_rejected)
         {
-            children[parent].push_back(r);
+            blocked_reason = "selected layout has no reachable indoor room";
+            layout_rejected = true;
+            ai.debug(out, "blocked: " + blocked_reason);
         }
-    }
-    std::vector<room *> order;
-    std::set<room *> visited;
-    std::vector<room *> queue;
-    queue.push_back(fort_entrance);
-    visited.insert(fort_entrance);
-    while (!queue.empty())
-    {
-        room *r = queue.front();
-        queue.erase(queue.begin());
-        order.push_back(r);
-        for (room *child : children[r])
-        {
-            if (child && visited.insert(child).second)
-            {
-                queue.push_back(child);
-            }
-        }
-    }
-
-    room *candidate = nullptr;
-    for (room *r : order)
-    {
-        if (r == fort_entrance || r->outdoor || r->type == room_type::corridor || r->status != room_status::plan)
-        {
-            continue;
-        }
-        candidate = r;
-        break;
-    }
-    if (!candidate)
-    {
-        blocked_reason = "selected layout has no reachable indoor room";
-        layout_rejected = true;
-        ai.debug(out, "blocked: " + blocked_reason);
         return false;
     }
-    if (!validate_room(out, candidate))
-    {
-        layout_rejected = true;
-        ai.debug(out, "blocked: " + blocked_reason);
-        return false;
-    }
-
-    selected_room = candidate;
-
-    // "Already open" requires the whole access chain dug, not just the
-    // candidate: it may be open via a route that bypasses its chain.
-    std::vector<room *> chain;
-    std::set<room *> seen;
-    collect_access_chain(selected_room, chain, seen);
-    bool chain_dug = true;
-    for (room *r : chain)
-    {
-        std::ostringstream reason;
-        if (!r->is_dug(reason))
-        {
-            chain_dug = false;
-            break;
-        }
-    }
-    if (chain_dug)
-    {
-        selected_room->status = room_status::dug;
-        single_room_done = true;
-        ai.debug(out, "single room already dug: " + AI::describe_room(selected_room));
-        return true;
-    }
-
-    // Designate the room and its access chain exactly once. Rooms that
-    // are already past `plan` (or already queue_dig) are skipped, so
-    // repeated updates cannot duplicate designations.
-    for (room *r : chain)
-    {
-        if (r->status != room_status::plan || r->queue_dig)
-        {
-            continue;
-        }
-        r->queue_dig = true;
-        r->status = room_status::dig;
-        r->dig();
-    }
-    ai.debug(out, "digging single room: " + AI::describe_room(selected_room));
     return true;
 }

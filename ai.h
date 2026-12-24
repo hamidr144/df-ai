@@ -23,6 +23,7 @@ namespace df
 
 #include "population.h"
 #include "plan.h"
+#include "stocks.h"
 
 std::string html_escape(const std::string & str);
 inline std::string maybe_escape(const std::string & str, bool html)
@@ -42,6 +43,7 @@ public:
     std::mt19937 rng;
     Population pop;
     Plan plan;
+    Stocks stocks;
 
     AI();
     ~AI();

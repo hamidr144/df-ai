@@ -195,7 +195,7 @@ command_result ai_command(color_ostream & out, std::vector<std::string> & args)
         }
         else
         {
-            out << "Single-room digging is inactive (enable df-ai in a loaded fortress to start it)." << std::endl;
+            out << "Digging and construction are inactive (enable df-ai in a loaded fortress to start it)." << std::endl;
         }
         return CR_OK;
     }
@@ -221,7 +221,17 @@ DFhackCExport command_result plugin_onupdate(color_ostream & out)
     // No synthetic input, pause/camera or dfplex use.
     if (enabled && dwarfAI)
     {
-        dwarfAI->update(out);
+        try
+        {
+            dwarfAI->update(out);
+        }
+        catch (const DFHack::Error::All & e)
+        {
+            // DFHack API checks (CHECK_INVALID_ARGUMENT etc.) throw;
+            // an uncaught throw here aborts the whole game. Report
+            // and keep the plugin alive instead.
+            out << "df-ai: update aborted: " << e.what() << std::endl;
+        }
     }
     return CR_OK;
 }

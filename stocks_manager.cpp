@@ -1,260 +1,157 @@
 #include "ai.h"
 #include "stocks.h"
-#include "event_manager.h"
 
-#include "modules/Gui.h"
-#include "modules/Materials.h"
-
-#include "df/itemdef_ammost.h"
-#include "df/itemdef_toolst.h"
-#include "df/itemdef_trapcompst.h"
-#include "df/itemdef_weaponst.h"
+#include "df/global_objects.h"
 #include "df/manager_order.h"
 #include "df/manager_order_template.h"
-#include "df/tool_uses.h"
-// #include "df/viewscreen_createquotast.h"
-#include "df/viewscreen_dwarfmodest.h"
-// #include "df/viewscreen_joblistst.h"
-//#include "df/viewscreen_jobmanagementst.h"
 #include "df/world.h"
 
 REQUIRE_GLOBAL(world);
 
-// return the number of current manager orders that share the same material (leather, cloth)
-// ignore inorganics, ignore order
-int32_t Stocks::count_manager_orders_matcat(const df::job_material_category & matcat, df::job_type order)
+namespace
 {
-    int32_t cnt = 0;
-    for (auto mo : world->manager_orders)
-    {
-        if (mo->material_category.whole == matcat.whole && mo->job_type != order)
-        {
-            cnt += mo->amount_left;
-        }
-    }
-    events.each_exclusive<ManagerOrderExclusive>([&cnt, matcat, order](const ManagerOrderExclusive *excl) -> bool
-    {
-        if (excl->tmpl.material_category.whole == matcat.whole && excl->tmpl.job_type != order)
-        {
-            cnt += excl->amount;
-        }
-
-        return false;
-    });
-
-    return cnt;
-}
-
-template<typename T>
-static bool template_equals(const T *a, const df::manager_order_template *b)
+bool template_equals(const df::manager_order *a, const df::manager_order_template *b)
 {
-    if (a->job_type != b->job_type)
-        return false;
-    if (a->reaction_name != b->reaction_name)
-        return false;
-    if (a->item_type != b->item_type)
-        return false;
-    if (a->item_subtype != b->item_subtype)
-        return false;
-    if (a->mat_type != b->mat_type)
-        return false;
-    if (a->mat_index != b->mat_index)
-        return false;
-    if (a->item_category.whole != b->item_category.whole)
-        return false;
-    if (a->hist_figure_id != b->hist_figure_id)
-        return false;
-    if (a->material_category.whole != b->material_category.whole)
-        return false;
-    return true;
+    return a->job_type == b->job_type &&
+        a->reaction_name == b->reaction_name &&
+        a->item_type == b->item_type &&
+        a->item_subtype == b->item_subtype &&
+        a->mat_type == b->mat_type &&
+        a->mat_index == b->mat_index &&
+        a->material_category.whole == b->material_category.whole;
 }
+} // namespace
 
 int32_t Stocks::count_manager_orders(color_ostream &, const df::manager_order_template & tmpl)
 {
+    if (!world)
+    {
+        return 0;
+    }
     int32_t amount = 0;
-
-    for (auto mo : world->manager_orders)
+    for (auto mo : world->manager_orders.all)
     {
         if (template_equals(mo, &tmpl))
         {
             amount += mo->amount_left;
         }
     }
-    events.each_exclusive<ManagerOrderExclusive>([&amount, tmpl](const ManagerOrderExclusive *excl) -> bool
-    {
-        if (template_equals(&excl->tmpl, &tmpl))
-        {
-            amount += excl->amount;
-        }
-
-        return false;
-    });
-
     return amount;
-}
-
-ManagerOrderExclusive::ManagerOrderExclusive(AI & ai, const df::manager_order_template & tmpl, int32_t amount)
-    : ExclusiveCallback{ "add_manager_order: " + AI::describe_job(&tmpl) },
-    ai(ai),
-    tmpl(tmpl),
-    amount(amount),
-    search_word()
-{
-    search_word = AI::describe_job(&tmpl);
-    size_t pos = search_word.find(' ');
-    if (pos != std::string::npos)
-    {
-        if (search_word.substr(0, pos) == "Smelt" && search_word.substr(search_word.length() - 4) == " Ore")
-        {
-            size_t pos2 = search_word.rfind(' ');
-            pos = search_word.rfind(' ', pos2);
-            search_word = search_word.substr(pos, pos2 - pos);
-        }
-        else if ((search_word.substr(0, pos) == "Construct" || search_word.substr(0, pos) == "Make" || search_word.substr(0, pos) == "Prepare" || search_word.substr(0, pos) == "Forge") && isalpha(search_word.at(search_word.length() - 1)))
-        {
-            pos = search_word.rfind(' ');
-            search_word = search_word.substr(pos);
-        }
-        else
-        {
-            search_word = search_word.substr(0, pos);
-        }
-    }
-}
-
-void ManagerOrderExclusive::Run(color_ostream & out)
-{
-    ExpectScreen<df::viewscreen_dwarfmodest>("dwarfmode/Default");
-    Key(interface_key::D_JOBLIST);
-    //ExpectScreen<df::viewscreen_joblistst>("joblist");
-    //Key(interface_key::UNITJOB_MANAGER);
-
-    //{
-    //    ExpectScreen<df::viewscreen_jobmanagementst>("jobmanagement/Main");
-    //    ExpectedScreen<df::viewscreen_jobmanagementst> view(this);
-
-    //    bool first = true;
-    //    bool multiple = false;
-    //    int32_t old_order = -1;
-    //    for (auto it = world->manager_orders.begin(); it != world->manager_orders.end(); it++)
-    //    {
-    //        if (template_equals(*it, &tmpl))
-    //        {
-    //            if (first)
-    //            {
-    //                first = false;
-    //            }
-    //            else if ((*it)->amount_left == (*it)->amount_total)
-    //            {
-    //                old_order = int32_t(it - world->manager_orders.begin());
-    //                amount += (*it)->amount_left;
-    //                multiple = true;
-    //                break;
-    //            }
-    //        }
-    //    }
-
-    //    if (multiple)
-    //    {
-    //        MoveToItem(&view->sel_idx, old_order);
-
-    //        Key(interface_key::MANAGER_REMOVE);
-    //    }
-    //}
-
-    auto quantity = stl_sprintf("%d", std::min(amount, 9999));
-
-    //Key(interface_key::MANAGER_NEW_ORDER);
-
-    //{
-    //    ExpectScreen<df::viewscreen_createquotast>("createquota");
-    //    ExpectedScreen<df::viewscreen_createquotast> view(this);
-
-    //    int32_t idx = -1;
-    //    df::manager_order_template *target = nullptr;
-    //    auto find_target = [&]() -> bool
-    //    {
-    //        for (auto it = view->orders.begin(); it != view->orders.end(); it++)
-    //        {
-    //            if (template_equals<df::manager_order_template>(*it, &tmpl))
-    //            {
-    //                idx = it - view->orders.begin();
-    //                target = *it;
-    //                return true;
-    //            }
-    //        }
-    //        return false;
-    //    };
-
-    //    if (!find_target())
-    //    {
-    //        target = df::allocate<df::manager_order_template>();
-    //        *target = tmpl;
-    //        idx = int32_t(view->orders.size());
-    //        view->orders.push_back(target);
-    //        view->all_orders.push_back(target);
-    //    }
-
-    //    EnterString(&view->str_filter, search_word);
-
-    //    while (!find_target() && view->str_filter[0])
-    //    {
-    //        Key(interface_key::STRING_A000);
-    //    }
-
-    //    if (!find_target())
-    //    {
-    //        ai.debug(out, "[CHEAT] Failed to get a manager order for " + AI::describe_job(&tmpl) + "; forcing it.");
-    //        *view->orders.at(0) = tmpl;
-    //    }
-    //    else
-    //    {
-    //        MoveToItem(&view->sel_idx, idx, interface_key::STANDARDSCROLL_PAGEDOWN, interface_key::STANDARDSCROLL_UP);
-    //    }
-
-    //    Key(interface_key::SELECT);
-
-    //    EnterString(&view->str_quantity, quantity);
-    //}
-
-    Key(interface_key::SELECT);
-
-    ai.debug(out, "add_manager_order(" + quantity + ") " + AI::describe_job(&tmpl));
-
-    //ExpectScreen<df::viewscreen_jobmanagementst>("jobmanagement/Main");
-    Key(interface_key::LEAVESCREEN);
-    //ExpectScreen<df::viewscreen_joblistst>("joblist");
-    Key(interface_key::LEAVESCREEN);
-    ExpectScreen<df::viewscreen_dwarfmodest>("dwarfmode/Default");
 }
 
 void Stocks::add_manager_order(color_ostream & out, const df::manager_order_template & tmpl, int32_t amount)
 {
-    std::ofstream discard;
-    add_manager_order(out, tmpl, amount, discard);
+    if (!world || amount <= 0)
+    {
+        return;
+    }
+    // Direct world manipulation: no viewscreen / ExclusiveCallback.
+    // The game picks up new orders from world->manager_orders.all on its
+    // next manager tick; if the order is not accepted (e.g. no
+    // suitable workshop yet) it simply stays queued and is visible
+    // in count_manager_orders(), so we do not fake completion.
+    df::manager_order *mo = new df::manager_order();
+    mo->id = world->manager_orders.manager_order_next_id++;
+    mo->job_type = tmpl.job_type;
+    mo->reaction_name = tmpl.reaction_name;
+    mo->item_type = tmpl.item_type;
+    mo->item_subtype = tmpl.item_subtype;
+    mo->mat_type = tmpl.mat_type;
+    mo->mat_index = tmpl.mat_index;
+    mo->material_category = tmpl.material_category;
+    mo->amount_left = amount;
+    mo->amount_total = amount;
+    mo->frequency = df::workquota_frequency_type::OneTime;
+    world->manager_orders.all.push_back(mo);
+    ai.debug(out, "queued manager order (x" + std::to_string(amount) + ") job_type=" +
+                  std::to_string(int32_t(mo->job_type)));
 }
 
-void Stocks::add_manager_order(color_ostream & out, const df::manager_order_template & tmpl, int32_t amount, std::ostream & reason)
+void Stocks::queue_basic_needs(color_ostream & out)
 {
-    if (amount <= 0)
+    if (!world)
     {
         return;
     }
-
-    int32_t already_queued = count_manager_orders(out, tmpl);
-    amount -= already_queued;
-
-    if (already_queued && amount < 5)
+    struct Need
     {
-        amount = 0;
-    }
-
-    if (amount <= 0)
+        stock_item::item key;
+        df::job_type job_type;
+        bool wood;
+    };
+    const Need needs[] = {
+        { stock_item::bed, job_type::ConstructBed, true },
+        { stock_item::chair, job_type::ConstructThrone, true },
+        { stock_item::table, job_type::ConstructTable, true },
+        { stock_item::door, job_type::ConstructDoor, true },
+        { stock_item::cabinet, job_type::ConstructCabinet, true },
+        { stock_item::barrel, job_type::MakeBarrel, true },
+        { stock_item::bucket, job_type::MakeBucket, true },
+    };
+    for (auto n : needs)
     {
-        reason << "already have manager order: " << AI::describe_job(&tmpl) << " (" << already_queued << " remaining)";
-        return;
+        int32_t want = num_needed(n.key);
+        if (want <= 0)
+        {
+            continue;
+        }
+        auto free_it = count_free.find(n.key);
+        int32_t have = free_it == count_free.end() ? 0 : free_it->second;
+        df::manager_order_template tmpl;
+        tmpl.job_type = n.job_type;
+        tmpl.item_type = item_type::NONE;
+        tmpl.item_subtype = -1;
+        // mat_type must be -1 (any material) when only
+        // material_category is set: mat_type=0 means inorganic, so a
+        // wood-category order with mat_type=0 generates no jobs at
+        // all (verified live 24 Dec 2026). mat_type=1 is worse: the
+        // game resolves it to the specific material amber, so jobs
+        // cancel with "Needs amber logs".
+        tmpl.mat_type = -1;
+        tmpl.mat_index = -1;
+        if (n.wood)
+        {
+            tmpl.material_category.bits.wood = 1;
+        }
+        int32_t already = count_manager_orders(out, tmpl);
+        int32_t missing = want - have - already;
+        if (missing > 0)
+        {
+            add_manager_order(out, tmpl, missing);
+        }
     }
-
-    reason << "queued manager order (" << amount << "): " << AI::describe_job(&tmpl);
-    events.queue_exclusive(std::make_unique<ManagerOrderExclusive>(ai, tmpl, amount));
+    // Stone blocks: prefer stone, fall back to wood when no stone.
+    {
+        df::manager_order_template tmpl;
+        tmpl.job_type = job_type::ConstructBlocks;
+        tmpl.item_type = item_type::NONE;
+        tmpl.item_subtype = -1;
+        tmpl.mat_type = 0;
+        tmpl.mat_index = -1;
+        auto stone_it = count_free.find(stock_item::stone);
+        if (stone_it != count_free.end() && stone_it->second > 0)
+        {
+            tmpl.mat_type = 0;
+            tmpl.mat_index = -1;
+        }
+        else
+        {
+            // Wood fallback: mat_type=-1 with the wood category, as
+            // above (mat_type=0 would demand inorganic wood).
+            tmpl.mat_type = -1;
+            tmpl.material_category.bits.wood = 1;
+        }
+        int32_t want = num_needed(stock_item::block);
+        if (want > 0)
+        {
+            auto free_it = count_free.find(stock_item::block);
+            int32_t have = free_it == count_free.end() ? 0 : free_it->second;
+            int32_t missing = want - have - count_manager_orders(out, tmpl);
+            if (missing > 0)
+            {
+                // Blocks are produced 4 per job in DF.
+                add_manager_order(out, tmpl, (missing + 3) / 4);
+            }
+        }
+    }
 }

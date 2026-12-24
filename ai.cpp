@@ -20,7 +20,8 @@ REQUIRE_GLOBAL(world);
 AI::AI() :
     rng{ 0 },
     pop{ *this },
-    plan{ *this }
+    plan{ *this },
+    stocks{ *this }
 {
 }
 
@@ -101,6 +102,7 @@ void AI::update(color_ostream & out)
         return;
     }
     pop.update(out);
+    stocks.update(out);
     plan.update(out);
 }
 
@@ -347,7 +349,8 @@ df::coord AI::spiral_search(df::coord t, int16_t max, int16_t min, int16_t step,
 std::string AI::status()
 {
     std::ostringstream str;
-    str << dfai_status_summary(*this) << ", " << plan.status();
+    str << dfai_status_summary(*this) << ", " << plan.status()
+        << ", " << stocks.status();
     return str.str();
 }
 
