@@ -32,6 +32,23 @@ execute_process(COMMAND ${CMAKE_COMMAND} -E copy_if_different
 
 SET(PROJECT_SRCS
     df-ai.cpp
+    ai.cpp
+    ai.h
+    config.cpp
+    config.h
+    debug.h
+    plan.cpp
+    plan.h
+    plan_task.cpp
+    plan_find.cpp
+    plan_setup.cpp
+    plan_setup.h
+    plan_setup_blueprint.cpp
+    plan_priorities.h
+    population.cpp
+    population.h
+    room.cpp
+    room.h
     blueprint.cpp
     blueprint_room.cpp
     blueprint_template.cpp

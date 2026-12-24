@@ -7,17 +7,28 @@
 #include "DFHackVersion.h"
 #include "df-ai-git-describe.h"
 #include "blueprint.h"
+#include "ai.h"
+#include "config.h"
 
 #include <fstream>
+#include <memory>
 
 DFHACK_PLUGIN("df-ai");
 DFHACK_PLUGIN_IS_ENABLED(enabled);
+
+// the single-room AI engine. Created on `enable df-ai` with a
+// loaded map, driven from plugin_onupdate, and dropped on disable or
+// map/world unload. No other AI systems are instantiated.
+std::unique_ptr<AI> dwarfAI;
 
 command_result ai_command(color_ostream & out, std::vector<std::string> & args);
 
 // Mandatory init function. If you have some global state, create it here.
 DFhackCExport command_result plugin_init(color_ostream & out, std::vector<PluginCommand> & commands)
 {
+    // Read-only on a clean profile: load() keeps constructor defaults
+    // when dfhack-config/df-ai.json is missing and never writes.
+    config.load(out);
     commands.push_back(PluginCommand(
         "ai",
         "Dwarf Fortress + Artificial Intelligence",
@@ -40,6 +51,7 @@ DFhackCExport command_result plugin_init(color_ostream & out, std::vector<Plugin
 DFhackCExport command_result plugin_shutdown(color_ostream & out)
 {
     enabled = false;
+    dwarfAI.reset();
     return CR_OK;
 }
 
@@ -48,13 +60,32 @@ DFhackCExport command_result plugin_enable(color_ostream & out, bool enable)
     if (!enable)
     {
         enabled = false;
+        dwarfAI.reset();
         return CR_OK;
     }
 
     if (!Core::getInstance().isMapLoaded())
     {
         enabled = false;
+        dwarfAI.reset();
         out << "df-ai: refusing to enable: no map is loaded." << std::endl;
+        return CR_FAILURE;
+    }
+
+    if (dwarfAI)
+    {
+        // Already enabled: do not re-run startup(), which would
+        // re-place the layout and bypass the update retry throttle.
+        enabled = true;
+        return CR_OK;
+    }
+    dwarfAI.reset(new AI());
+    // Plan::startup() always returns CR_OK with a map loaded; an
+    // unsuitable site is reported through `ai` status, not here.
+    if (dwarfAI->startup(out) != CR_OK)
+    {
+        enabled = false;
+        dwarfAI.reset();
         return CR_FAILURE;
     }
 
@@ -62,7 +93,7 @@ DFhackCExport command_result plugin_enable(color_ostream & out, bool enable)
     return CR_OK;
 }
 
-void ai_version(std::ostream & out, bool html = false)
+void ai_version(std::ostream & out, bool html)
 {
 #ifdef DFHACK64
     constexpr int bits = 64;
@@ -156,7 +187,16 @@ command_result ai_command(color_ostream & out, std::vector<std::string> & args)
         out << "df-ai is " << (enabled ? "enabled" : "disabled") << std::endl;
         out << "World loaded: " << (Core::getInstance().isWorldLoaded() ? "yes" : "no") << std::endl;
         out << "Map loaded: " << (Core::getInstance().isMapLoaded() ? "yes" : "no") << std::endl;
-        out << "No AI systems are active." << std::endl;
+        if (dwarfAI)
+        {
+            // Citizen/tick helper plus the single-room plan
+            // state; read-only, issues no orders.
+            out << dwarfAI->status() << std::endl;
+        }
+        else
+        {
+            out << "Single-room digging is inactive (enable df-ai in a loaded fortress to start it)." << std::endl;
+        }
         return CR_OK;
     }
 
@@ -168,6 +208,7 @@ DFhackCExport command_result plugin_onstatechange(color_ostream & out, state_cha
     if (event == SC_MAP_UNLOADED || event == SC_WORLD_UNLOADED || event == SC_BEGIN_UNLOAD)
     {
         enabled = false;
+        dwarfAI.reset();
     }
 
     return CR_OK;
@@ -175,5 +216,12 @@ DFhackCExport command_result plugin_onstatechange(color_ostream & out, state_cha
 
 DFhackCExport command_result plugin_onupdate(color_ostream & out)
 {
+    // One throttled pass (Plan::update enforces the 120-tick interval);
+    // refreshes citizens and drives the single-room designation.
+    // No synthetic input, pause/camera or dfplex use.
+    if (enabled && dwarfAI)
+    {
+        dwarfAI->update(out);
+    }
     return CR_OK;
 }

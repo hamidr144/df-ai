@@ -4,35 +4,24 @@
 #include "blueprint.h"
 #include "debug.h"
 
-#include "df/inorganic_raw.h"
+#include "df/global_objects.h"
+#include "df/world.h"
 
-REQUIRE_GLOBAL(pause_state);
-
-class plan_setup_screen_helper
-{
-public:
-    plan_setup_screen_helper(PlanSetup & setup)
-    {
-        Screen::show(std::make_unique<viewscreen_ai_plan_setupst>(setup), plugin_self);
-    }
-    ~plan_setup_screen_helper()
-    {
-        if (auto screen = Gui::getViewscreenByType<viewscreen_ai_plan_setupst>())
-        {
-            Screen::dismiss(screen);
-        }
-        if (*pause_state)
-        {
-            *pause_state = false;
-        }
-    }
-};
+REQUIRE_GLOBAL(world);
 
 PlanSetup::PlanSetup(AI & ai) :
-    ExclusiveCallback("blueprint setup", 2),
     ai(ai),
     next_noblesuite(0),
-    quieter_count(0)
+    quieter_count(0),
+    layout(),
+    rooms(),
+    blocked_reason(),
+    selected_plan(),
+    room_connect(),
+    corridor(),
+    interior(),
+    no_room(),
+    no_corridor()
 {
 }
 
@@ -41,84 +30,44 @@ PlanSetup::~PlanSetup()
     clear();
 }
 
-void PlanSetup::Run(color_ostream & out)
+bool PlanSetup::Run(color_ostream & out)
 {
-    plan_setup_screen_helper screen_helper(*this);
-    ExpectScreen<viewscreen_ai_plan_setupst>("dfhack/df-ai/plan/setup");
+    // Synchronous and map-API only: no viewscreen, no synthetic input,
+    // no pause/camera control, no dfplex/ExclusiveCallback. If the map
+    // is not loaded there is nothing to place a layout on; report the
+    // block instead of faking progress.
+    if (!Core::getInstance().isMapLoaded() || !world)
+    {
+        blocked_reason = !world ? "world is not loaded" : "no map is loaded";
+        return false;
+    }
 
-    Log("Reading blueprints...");
+    Log(out, "Reading blueprints...");
     blueprints_t blueprints(out);
+    if (!blueprints.is_valid)
+    {
+        blocked_reason = "blueprints are invalid";
+        Log(out, "Failed to build blueprint.");
+        return false;
+    }
 
     if (build_from_blueprint(blueprints))
     {
-        create_from_blueprint(ai.plan.fort_entrance, ai.plan.rooms_and_corridors, ai.plan.priorities);
-
-        ai.plan.categorize_all();
-
-        if (ai.plan.priorities.empty())
-        {
-            Log("WARNING: No priorities defined!");
-        }
-    }
-    else
-    {
-        Log("Failed to build blueprint.");
-        AI::abandon(out);
-        return;
+        Log(out, "Layout selected: " + selected_plan);
+        Log(out, "Planning complete!");
+        return true;
     }
 
-    Log("Creating outdoor gathering zones...");
-    ai.plan.setup_outdoor_gathering_zones(out);
-
-    Log("Searching for caverns...");
-    auto res = ai.plan.setup_blueprint_caverns(out);
-    if (res == CR_OK)
-        LogQuiet("Marked outpost location.", false);
-    else
-        LogQuiet("Could not find a cavern.", false);
-
-    Log("Searching for mineral veins...");
-    ai.plan.list_map_veins(out);
-
-    df::coord mining_basis = ai.plan.fort_entrance->pos();
-    if (auto veinshaft = ai.find_room(room_type::corridor, [](room *r) -> bool { return r->corridor_type == corridor_type::veinshaft; }))
-    {
-        mining_basis = veinshaft->pos();
-    }
-
-    for (auto & vein : ai.plan.map_veins)
-    {
-        std::stable_sort(vein.second.begin(), vein.second.end(), [&](std::pair<df::coord, int32_t> a, std::pair<df::coord, int32_t> b) -> bool
-            {
-                auto dist = [](df::coord c0, df::coord c1) -> int32_t
-                {
-                    df::coord d = df::coord(c0.x * 16, c0.y * 16, c0.z) - c1;
-                    return d.x * d.x + d.y * d.y + d.z * d.z;
-                };
-                return dist(a.first, mining_basis) < dist(b.first, mining_basis);
-            });
-
-        auto ore = df::inorganic_raw::find(vein.first);
-        if (ore->flags.is_set(inorganic_flags::METAL_ORE))
-        {
-            LogQuiet("Planning tunnel to " + ore->id + " vein...", false);
-            ai.plan.dig_vein(out, vein.first, 0);
-        }
-    }
-
-    Log("Finding areas that need access tunnels...");
-    ai.plan.make_map_walkable(out);
-
-    Log("Planning complete!");
-    ai.plan.categorize_all();
+    Log(out, "Failed to build blueprint.");
+    return false;
 }
 
-void PlanSetup::Log(const std::string & message)
+void PlanSetup::Log(color_ostream & out, const std::string & message)
 {
-    ai.debug(Core::getInstance().getConsole(), "[Setup] " + message);
+    ai.debug(out, "[Setup] " + message);
+    out << "[Setup] " << message << std::endl;
     log.push_back(std::make_pair(message, true));
     quieter_count = 0;
-    Delay();
 }
 
 void PlanSetup::LogQuiet(const std::string & message, bool quieter)
@@ -148,7 +97,6 @@ void PlanSetup::LogQuiet(const std::string & message, bool quieter)
         }
     }
     quieter_count = 0;
-    Delay();
 }
 
 bool PlanSetup::build_from_blueprint(const blueprints_t & blueprints)
@@ -161,38 +109,123 @@ bool PlanSetup::build_from_blueprint(const blueprints_t & blueprints)
 
     std::shuffle(templates.begin(), templates.end(), ai.rng);
 
-    Log(stl_sprintf("There are %zu blueprint plans.", templates.size()));
-
     for (size_t i = 0; i < templates.size(); i++)
     {
         const blueprint_plan_template & plan = *templates.at(i);
-        for (size_t retries = 0; retries < plan.max_retries; retries++)
+        // Bound retries: each build_single() does real map scans, and
+        // Plan::update() itself retries layout selection up to
+        // kMaxSetupAttempts times with a longer interval.
+        size_t retries = plan.max_retries > 5 ? 5 : plan.max_retries;
+        for (size_t attempt = 0; attempt < retries; attempt++)
         {
-            DFAI_DEBUG(blueprint, 1, "Trying to create a blueprint using plan " << (i + 1) << " of " << templates.size() << ": " << plan.name << " (attempt " << (retries + 1) << " of " << plan.max_retries << ")");
-
-            Log(stl_sprintf("Trying plan %zu: %s (attempt %zu of %zu)", i + 1, plan.name.c_str(), retries + 1, plan.max_retries));
-
-            if (build(blueprints, plan))
+            DFAI_DEBUG(blueprint, 1, "Trying plan " << plan.name << " (attempt " << (attempt + 1) << " of " << retries << ")");
+            if (build_single(blueprints, plan))
             {
-                priorities = plan.priorities;
-                stock_goals = plan.stock_goals;
-                military_min = plan.military_min;
-                military_max = plan.military_max;
+                selected_plan = plan.name;
                 DFAI_DEBUG(blueprint, 1, "Successfully created a blueprint using plan: " << plan.name);
                 return true;
             }
-
             DFAI_DEBUG(blueprint, 1, "Plan failed. Resetting.");
             clear();
         }
     }
 
+    blocked_reason = "no valid blueprint layout could be placed on this site";
     DFAI_DEBUG(blueprint, 1, "Ran out of plans. Failed to create a blueprint.");
     return false;
 }
 
-void PlanSetup::create_from_blueprint(room * & fort_entrance, std::vector<room *> & real_rooms_and_corridors, std::vector<plan_priority_t> & real_priorities) const
+bool PlanSetup::build_single(const blueprints_t & blueprints, const blueprint_plan_template & plan)
 {
+    std::map<std::string, size_t> counts;
+    std::map<std::string, std::map<std::string, size_t>> instance_counts;
+
+    // 1. The start blueprint (fortress entrance / outdoor stairs).
+    //    Try candidates until one is placed or the failure budget is
+    //    exhausted; placement itself is validated by can_add_room().
+    bool start_placed = false;
+    size_t failures = 0;
+    while (!start_placed && failures < plan.max_failures)
+    {
+        std::vector<const room_blueprint *> available;
+        find_available_blueprints_start(available, counts, instance_counts, blueprints, plan);
+        if (available.empty())
+        {
+            break;
+        }
+        std::shuffle(available.begin(), available.end(), ai.rng);
+        for (auto *rb : available)
+        {
+            if (try_add_room_start(*rb, counts, instance_counts, plan))
+            {
+                start_placed = true;
+                break;
+            }
+            if (++failures >= plan.max_failures)
+            {
+                break;
+            }
+        }
+    }
+    if (!start_placed || rooms.empty())
+    {
+        DFAI_DEBUG(blueprint, 1, "No rooms placed by initial phase. Cannot continue building.");
+        return false;
+    }
+
+    // 2. One connected blueprint, if the start alone yields no indoor
+    //    (non-corridor) room to designate. Keep trying until such a
+    //    room exists or the failure budget runs out; Plan::select_and_dig()
+    //    re-checks reachability/suitability and rejects without digging
+    //    if nothing suitable was placed.
+    auto has_indoor_room = [&]() -> bool
+    {
+        for (auto *r : rooms)
+        {
+            if (r && !r->outdoor && r->type != room_type::corridor)
+            {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (!has_indoor_room())
+    {
+        // Bounded rounds: successes that add only corridors must not
+        // loop forever, so count rounds as well as failures.
+        size_t connect_failures = 0;
+        for (size_t round = 0; round < 20 && !has_indoor_room() && connect_failures < plan.max_failures; round++)
+        {
+            std::vector<const room_blueprint *> available;
+            find_available_blueprints_connect(available, counts, instance_counts, blueprints, plan);
+            if (available.empty())
+            {
+                break;
+            }
+            std::shuffle(available.begin(), available.end(), ai.rng);
+            for (auto *rb : available)
+            {
+                if (try_add_room_connect(*rb, counts, instance_counts, plan))
+                {
+                    break;
+                }
+                if (++connect_failures >= plan.max_failures)
+                {
+                    break;
+                }
+            }
+        }
+    }
+
+    DFAI_DEBUG(blueprint, 1, "Simplifying staircases...");
+    handle_stairs_special();
+    return !rooms.empty();
+}
+
+void PlanSetup::create_from_blueprint(room * & fort_entrance, std::vector<room *> & real_rooms_and_corridors) const
+{
+    // Single-room subset: no priorities, stock goals or military
+    // limits are carried over (they belonged to the full AI stack).
     std::vector<furniture *> real_layout;
 
     for (auto f : layout)
@@ -333,6 +366,12 @@ void PlanSetup::create_from_blueprint(room * & fort_entrance, std::vector<room *
     auto real_rooms_end = std::remove(real_rooms_and_corridors.begin(), real_rooms_and_corridors.end(), nullptr);
     real_rooms_and_corridors.erase(real_rooms_end, real_rooms_and_corridors.end());
 
+    if (real_rooms_and_corridors.empty())
+    {
+        fort_entrance = nullptr;
+        return;
+    }
+
     fort_entrance = real_rooms_and_corridors.at(0);
     std::sort(real_rooms_and_corridors.begin(), real_rooms_and_corridors.end(), [fort_entrance](const room *a, const room *b) -> bool
     {
@@ -368,14 +407,6 @@ void PlanSetup::create_from_blueprint(room * & fort_entrance, std::vector<room *
         {
             return da_abs.y < db_abs.y;
         }
-        if (da.y != db.y)
-        {
-            return da.y < db.y;
-        }
-        return false;
+        return da.y < db.y;
     });
-    real_priorities = priorities;
-    Watch = stock_goals;
-    ai.pop.military_min = military_min;
-    ai.pop.military_max = military_max;
 }

@@ -2,7 +2,17 @@
 
 #include "dfhack_shared.h"
 
-#include <boost/config.hpp>
+// DFHack 53's build environment ships no Boost; the three macros below
+// were the only Boost dependency in this header.
+#if defined(_MSC_VER)
+#define BOOST_NOINLINE __declspec(noinline)
+#define BOOST_UNLIKELY(x) (x)
+#else
+#define BOOST_NOINLINE __attribute__((noinline))
+#define BOOST_UNLIKELY(x) __builtin_expect((x), 0)
+#endif
+#define BOOST_STRINGIZE_IMPL(x) #x
+#define BOOST_STRINGIZE(x) BOOST_STRINGIZE_IMPL(x)
 
 #ifdef DFAI_RELEASE
 #define DFAI_IS_RELEASE true
