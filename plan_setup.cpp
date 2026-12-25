@@ -217,6 +217,95 @@ bool PlanSetup::build_single(const blueprints_t & blueprints, const blueprint_pl
         }
     }
 
+    auto has_farmplot = [&]() -> bool
+    {
+        for (auto *r : rooms)
+        {
+            if (r && r->type == room_type::farmplot)
+            {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    // 3. Corridors and one connected indoor farmplot, merged, if no
+    //    farmplot was placed yet. Best-effort only: construction and
+    //    planting already handle farmplots, but a farm that cannot be
+    //    connected must not reject an otherwise valid layout.
+    //    Farm blueprints connect only through exits that corridor
+    //    templates expose, and can_add_room() requires solid rock
+    //    above an indoor room, so a farm may only be placeable from
+    //    a corridor on the second underground level or deeper. Try a
+    //    farm after each corridor (capped at 4 corridors) instead of
+    //    placing a single corridor and hoping it is deep enough.
+    if (!has_farmplot())
+    {
+        size_t corridors_added = 0;
+        size_t merged_failures = 0;
+        for (size_t round = 0; round < 20 && !has_farmplot() && merged_failures < plan.max_failures; round++)
+        {
+            bool progress = false;
+
+            if (corridors_added < 4)
+            {
+                std::vector<const room_blueprint *> available;
+                find_available_blueprints_corridor(available, counts, instance_counts, blueprints, plan);
+                if (!available.empty())
+                {
+                    std::shuffle(available.begin(), available.end(), ai.rng);
+                    for (auto *rb : available)
+                    {
+                        if (try_add_room_connect(*rb, counts, instance_counts, plan))
+                        {
+                            corridors_added++;
+                            progress = true;
+                            break;
+                        }
+                        if (++merged_failures >= plan.max_failures)
+                        {
+                            break;
+                        }
+                    }
+                }
+            }
+
+            std::vector<const room_blueprint *> available;
+            find_available_blueprints_farm(available, counts, instance_counts, blueprints, plan);
+            if (!available.empty())
+            {
+                std::shuffle(available.begin(), available.end(), ai.rng);
+                for (auto *rb : available)
+                {
+                    if (try_add_room_connect(*rb, counts, instance_counts, plan))
+                    {
+                        progress = true;
+                        break;
+                    }
+                    if (++merged_failures >= plan.max_failures)
+                    {
+                        break;
+                    }
+                }
+            }
+
+            if (has_farmplot())
+            {
+                break;
+            }
+            if (!progress)
+            {
+                // No room was added: connectors and candidates are
+                // unchanged, so another round would repeat this one.
+                break;
+            }
+        }
+        if (!has_farmplot())
+        {
+            DFAI_DEBUG(blueprint, 1, "No indoor farmplot could be placed; continuing without a farm.");
+        }
+    }
+
     DFAI_DEBUG(blueprint, 1, "Simplifying staircases...");
     handle_stairs_special();
     return !rooms.empty();

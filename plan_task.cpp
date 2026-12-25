@@ -10,6 +10,7 @@
 #include "modules/Units.h"
 
 #include "df/building.h"
+#include "df/building_farmplotst.h"
 #include "df/general_ref.h"
 #include "df/global_objects.h"
 #include "df/item.h"
@@ -56,8 +57,23 @@ void Plan::update(color_ostream & out)
         setup_blueprint(out);
     }
 
-    if (!setup_done || layout_rejected)
+    if (!setup_done)
     {
+        return;
+    }
+    if (layout_rejected)
+    {
+        // Layout rejected: no new digging and no setup retries, but
+        // construction and assignment for already-dug rooms must
+        // still progress (e.g. planting a farmplot built before
+        // the rejection). Mirror the other progress_construction
+        // call sites: only once single_room_done.
+        if (single_room_done)
+        {
+            ensure_manager(out);
+            progress_construction(out);
+            assign(out);
+        }
         return;
     }
     if (!selected_room)
@@ -378,9 +394,44 @@ void Plan::progress_construction(color_ostream & out)
         {
             continue;
         }
+        // A farmplot is planted when its building has any
+        // plant_id[0..3] >= 0. Re-evaluated on each call so the
+        // finished gate below sees planting done by either
+        // planting attempt in this iteration.
+        auto farmplot_planted = [&]() -> bool
+        {
+            if (r->type != room_type::farmplot)
+            {
+                return true;
+            }
+            auto *farmplot = virtual_cast<df::building_farmplotst>(r->dfbuilding());
+            if (!farmplot)
+            {
+                return false;
+            }
+            for (int32_t season = 0; season < 4; ++season)
+            {
+                if (farmplot->plant_id[season] >= 0)
+                {
+                    return true;
+                }
+            }
+            return false;
+        };
+        // Attempt planting before the early continue below: a
+        // farmplot whose layout has no furniture is
+        // furniture_complete() trivially, so that continue would
+        // otherwise skip planting forever.
+        if (r->type == room_type::farmplot && construction_complete(r))
+        {
+            ai.stocks.farmplot(out, r);
+        }
         bool has_primary = r->type == room_type::stockpile || r->type == room_type::workshop ||
                            r->type == room_type::furnace || r->type == room_type::farmplot;
-        if (has_primary && construction_complete(r) && furniture_complete(r))
+        // Farmplots fall through instead of taking this continue so
+        // the planted-gated finished transition below is reachable;
+        // non-farmplot rooms keep the previous behaviour exactly.
+        if (has_primary && r->type != room_type::farmplot && construction_complete(r) && furniture_complete(r))
         {
             continue;
         }
@@ -403,7 +454,9 @@ void Plan::progress_construction(color_ostream & out)
         {
             ai.stocks.farmplot(out, r);
         }
-        if (construction_complete(r) && furniture_complete(r))
+        // A farmplot is not finished until planted; keeping it dug
+        // retries planting on the next throttled update.
+        if (construction_complete(r) && furniture_complete(r) && farmplot_planted())
         {
             r->status = room_status::finished;
         }

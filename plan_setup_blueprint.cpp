@@ -5,6 +5,8 @@
 
 #include "modules/Maps.h"
 
+#include <algorithm>
+
 #include "df/global_objects.h"
 #include "df/block_square_event_grassst.h"
 #include "df/map_block.h"
@@ -290,6 +292,56 @@ void PlanSetup::find_available_blueprints_connect(std::vector<const room_bluepri
     find_available_blueprints(available_blueprints, counts, instance_counts, blueprints, plan, available_tags, [](const room_blueprint &) -> bool { return true; });
 }
 
+void PlanSetup::find_available_blueprints_farm(std::vector<const room_blueprint *> & available_blueprints, const std::map<std::string, size_t> & counts, const std::map<std::string, std::map<std::string, size_t>> & instance_counts, const blueprints_t & blueprints, const blueprint_plan_template & plan)
+{
+    std::set<std::string> available_tags;
+    for (auto & c : room_connect)
+    {
+        for (auto & tag : c.second.second)
+        {
+            available_tags.insert(tag.first);
+        }
+    }
+
+    find_available_blueprints(available_blueprints, counts, instance_counts, blueprints, plan, available_tags, [](const room_blueprint & rb) -> bool
+    {
+        for (auto r : rb.rooms)
+        {
+            if (r && r->type == room_type::farmplot && !r->outdoor)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    });
+}
+
+void PlanSetup::find_available_blueprints_corridor(std::vector<const room_blueprint *> & available_blueprints, const std::map<std::string, size_t> & counts, const std::map<std::string, std::map<std::string, size_t>> & instance_counts, const blueprints_t & blueprints, const blueprint_plan_template & plan)
+{
+    std::set<std::string> available_tags;
+    for (auto & c : room_connect)
+    {
+        for (auto & tag : c.second.second)
+        {
+            available_tags.insert(tag.first);
+        }
+    }
+
+    find_available_blueprints(available_blueprints, counts, instance_counts, blueprints, plan, available_tags, [](const room_blueprint & rb) -> bool
+    {
+        for (auto r : rb.rooms)
+        {
+            if (r && r->type == room_type::corridor && r->corridor_type == corridor_type::corridor)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    });
+}
+
 bool PlanSetup::can_add_room(const room_blueprint & rb, df::coord pos)
 {
     for (auto c : rb.no_room)
@@ -560,20 +612,23 @@ bool PlanSetup::try_add_room_connect(const room_blueprint & rb, std::map<std::st
         return false;
     }
 
-    auto chosen = connectors.at(std::uniform_int_distribution<size_t>(0, connectors.size() - 1)(ai.rng));
+    std::shuffle(connectors.begin(), connectors.end(), ai.rng);
 
-    if (can_add_room(rb, std::get<1>(chosen)))
+    for (auto & chosen : connectors)
     {
-        std::string error;
-        if (add(room_blueprint(rb, std::get<1>(chosen), std::get<2>(chosen)), std::get<0>(chosen), error, std::get<1>(chosen)))
+        if (can_add_room(rb, std::get<1>(chosen)))
         {
-            add_count(rb, plan, counts, instance_counts);
-            DFAI_DEBUG(blueprint, 3, "Placed " << DBG_ROOM(rb) << " at " << DBG_COORD(std::get<1>(chosen)) << ".");
-            LogQuiet(stl_sprintf("Placed %s/%s/%s at (%d, %d, %d)", rb.type.c_str(), rb.tmpl_name.c_str(), rb.name.c_str(), std::get<1>(chosen).x, std::get<1>(chosen).y, std::get<1>(chosen).z), true);
-            return true;
-        }
+            std::string error;
+            if (add(room_blueprint(rb, std::get<1>(chosen), std::get<2>(chosen)), std::get<0>(chosen), error, std::get<1>(chosen)))
+            {
+                add_count(rb, plan, counts, instance_counts);
+                DFAI_DEBUG(blueprint, 3, "Placed " << DBG_ROOM(rb) << " at " << DBG_COORD(std::get<1>(chosen)) << ".");
+                LogQuiet(stl_sprintf("Placed %s/%s/%s at (%d, %d, %d)", rb.type.c_str(), rb.tmpl_name.c_str(), rb.name.c_str(), std::get<1>(chosen).x, std::get<1>(chosen).y, std::get<1>(chosen).z), true);
+                return true;
+            }
 
-        DFAI_DEBUG(blueprint, 4, "Error placing " << DBG_ROOM(rb) << " at " << DBG_COORD(std::get<1>(chosen)) << ": " << error);
+            DFAI_DEBUG(blueprint, 4, "Error placing " << DBG_ROOM(rb) << " at " << DBG_COORD(std::get<1>(chosen)) << ": " << error);
+        }
     }
 
     return false;
