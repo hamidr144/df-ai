@@ -2,27 +2,146 @@
 #include "plan.h"
 #include "stocks.h"
 
+#include <cerrno>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <stdexcept>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "modules/World.h"
 
-command_result Plan::persist(color_ostream &)
+#include "df/global_objects.h"
+#include "df/world.h"
+
+REQUIRE_GLOBAL(world);
+
+// Persist format version. Bump when save() gains or drops fields in a
+// way load() cannot tolerate; older files are rejected on resume.
+static constexpr int32_t kPersistVersion = 1;
+
+std::string Plan::persist_path()
+{
+    if (!world)
+    {
+        return std::string();
+    }
+    const std::string folder = World::ReadWorldFolder();
+    if (folder.empty())
+    {
+        return std::string();
+    }
+    return "data/save/" + folder + "/df-ai-plan.dat";
+}
+
+command_result Plan::persist(color_ostream & out)
 {
     if (rooms_and_corridors.empty())
     {
         // we haven't initialized yet.
         return CR_OK;
     }
-    std::ofstream f("data/save/current/df-ai-plan.dat", std::ofstream::trunc);
-    save(f);
+    const std::string path = persist_path();
+    if (path.empty())
+    {
+        ai.debug(out, "persist skipped: no current save folder");
+        return CR_FAILURE;
+    }
+    // The save folder does not exist until the game makes its first
+    // save; create it so persisting on disable does not depend on
+    // the fort having been saved yet.
+    {
+        std::error_code ec;
+        std::filesystem::create_directories(
+            std::filesystem::path(path).parent_path(), ec);
+    }
+    // Serialize fully before opening the file: save() can throw
+    // (e.g. a room not in the index), and truncating first would
+    // destroy the previous good file and brick the next resume.
+    std::string data;
+    try
+    {
+        std::ostringstream buffer;
+        save(buffer);
+        data = buffer.str();
+    }
+    catch (const std::exception &)
+    {
+        ai.debug(out, "persist failed: could not serialize plan for " + path);
+        return CR_FAILURE;
+    }
+    // Write to a temp file in the same directory, then rename:
+    // a crash or disk-full mid-write must not destroy the previous
+    // good file, and the rename only happens after a clean close.
+    const std::string tmp_path = path + ".tmp";
+    {
+        std::ofstream f(tmp_path, std::ofstream::trunc);
+        if (!f.good())
+        {
+            ai.debug(out, "persist failed: cannot open " + tmp_path);
+            return CR_FAILURE;
+        }
+        f << data;
+        f.close();
+        if (f.fail())
+        {
+            ai.debug(out, "persist failed writing " + tmp_path);
+            std::remove(tmp_path.c_str());
+            return CR_FAILURE;
+        }
+    }
+    std::error_code ec;
+    std::filesystem::rename(tmp_path, path, ec);
+    if (ec)
+    {
+        ai.debug(out, "persist failed: cannot replace " + path);
+        std::remove(tmp_path.c_str());
+        return CR_FAILURE;
+    }
     return CR_OK;
 }
 
 command_result Plan::unpersist(color_ostream &)
 {
-    std::remove("data/save/current/df-ai-plan.dat");
-    std::remove(("data/save/" + World::ReadWorldFolder() + "/df-ai-plan.dat").c_str());
-    return CR_OK;
+    const std::string path = persist_path();
+    if (path.empty())
+    {
+        return CR_FAILURE;
+    }
+    // Idempotent: removing a file that is not there is fine, but
+    // a genuine removal failure must not be reported as success
+    // (the blocking file would remain).
+    if (std::remove(path.c_str()) == 0 || errno == ENOENT)
+    {
+        return CR_OK;
+    }
+    return CR_FAILURE;
+}
+
+bool Plan::resume(color_ostream & out, bool & file_present)
+{
+    file_present = false;
+    const std::string path = persist_path();
+    if (path.empty())
+    {
+        return false;
+    }
+    std::ifstream in(path);
+    if (!in.good())
+    {
+        return false;
+    }
+    file_present = true;
+    if (!load(in))
+    {
+        ai.debug(out, "resume rejected: " + path + " is missing fields, "
+                       "has an incompatible format version, or belongs "
+                       "to a different save");
+        return false;
+    }
+    ai.debug(out, "resumed plan from " + path);
+    return true;
 }
 
 void Plan::save(std::ostream & out)
@@ -59,50 +178,6 @@ void Plan::save(std::ostream & out)
     }
 
     std::ostringstream stringify;
-
-    Json::Value converted_tasks(Json::arrayValue);
-    for (auto it = tasks_generic.begin(); it != tasks_generic.end(); it++)
-    {
-        Json::Value t(Json::objectValue);
-        stringify.str(std::string());
-        stringify.clear();
-        stringify << (*it)->type;
-        t["t"] = stringify.str();
-        if ((*it)->r)
-        {
-            t["r"] = Json::Int(room_index.at((*it)->r));
-        }
-        if ((*it)->f)
-        {
-            t["f"] = Json::Int(furniture_index.at((*it)->f));
-        }
-        if (!(*it)->last_status.empty())
-        {
-            t["l"] = (*it)->last_status;
-        }
-        if ((*it)->item_id != -1)
-        {
-            t["i"] = (*it)->item_id;
-        }
-        converted_tasks.append(t);
-    }
-    for (auto it = tasks_furniture.begin(); it != tasks_furniture.end(); it++)
-    {
-        Json::Value t(Json::objectValue);
-        stringify.str(std::string());
-        stringify.clear();
-        stringify << (*it)->type;
-        t["t"] = stringify.str();
-        if ((*it)->r)
-        {
-            t["r"] = Json::Int(room_index.at((*it)->r));
-        }
-        if ((*it)->f)
-        {
-            t["f"] = Json::Int(furniture_index.at((*it)->f));
-        }
-        converted_tasks.append(t);
-    }
 
     Json::Value converted_rooms(Json::arrayValue);
     for (auto it = all_rooms.begin(); it != all_rooms.end(); it++)
@@ -281,499 +356,669 @@ void Plan::save(std::ostream & out)
         f["ignore"] = (*it)->ignore;
         f["makeroom"] = (*it)->makeroom;
         f["internal"] = (*it)->internal;
+        f["comment"] = (*it)->comment;
         converted_furniture.append(f);
     }
 
     Json::Value all(Json::objectValue);
-    all["t"] = converted_tasks;
+    all["v"] = Json::Int(kPersistVersion);
+    if (world)
+    {
+        // Identity: the file lives inside this save's folder, and the
+        // saved save_dir must match the world being loaded.
+        all["save_dir"] = world->cur_savegame.save_dir;
+    }
     all["r"] = converted_rooms;
     all["f"] = converted_furniture;
     all["entrance"] = Json::Int(room_index.at(fort_entrance));
-    all["p"] = priorities_to_json(priorities);
-    all["s"] = Watch.to_json();
-    all["military_min"] = ai.pop.military_min;
-    all["military_max"] = ai.pop.military_max;
 
     out << all;
 }
 
-void Plan::load(std::istream & in)
+bool Plan::load(std::istream & in)
 {
-    for (auto it = tasks_generic.begin(); it != tasks_generic.end(); it++)
-    {
-        delete *it;
-    }
-    tasks_generic.clear();
-    for (auto it = tasks_furniture.begin(); it != tasks_furniture.end(); it++)
-    {
-        delete *it;
-    }
-    tasks_furniture.clear();
-    for (auto it = rooms_and_corridors.begin(); it != rooms_and_corridors.end(); it++)
-    {
-        delete *it;
-    }
-    rooms_and_corridors.clear();
-    priorities.clear();
-
+    // Parse and validate before touching current state: a corrupt or
+    // foreign plan must be rejected, never half-applied.
     Json::Value all(Json::objectValue);
-    in >> all;
+    try
+    {
+        in >> all;
+    }
+    catch (const std::exception &)
+    {
+        return false;
+    }
+    // asInt() throws Json::LogicError on out-of-range values
+    // (e.g. "v": 4294967296), and this check runs before the main
+    // try below: guard it so a tampered header is a clean
+    // rejection, not an exception escaping plugin_enable.
+    try
+    {
+        if (!all.isObject() || !all.isMember("v") || !all["v"].isIntegral() ||
+            all["v"].asInt() != kPersistVersion ||
+            !all.isMember("save_dir") || !all["save_dir"].isString() ||
+            !world || all["save_dir"].asString() != world->cur_savegame.save_dir ||
+            !all.isMember("r") || !all["r"].isArray() ||
+            !all.isMember("f") || !all["f"].isArray())
+        {
+            return false;
+        }
+    }
+    catch (const std::exception &)
+    {
+        return false;
+    }
 
     std::vector<room *> all_rooms;
     std::vector<furniture *> all_furniture;
-
-    for (unsigned int i = all["r"].size(); i > 0; i--)
+    // Set only once rooms_and_corridors has been swapped to the
+    // new vector: before that the catch block owns the locals,
+    // after that Plan::~Plan() (or the next commit) owns them.
+    bool swapped = false;
+    try
     {
-        all_rooms.push_back(new room(room_type::type(), df::coord(), df::coord()));
-    }
-    for (unsigned int i = all["f"].size(); i > 0; i--)
-    {
-        all_furniture.push_back(new furniture());
-    }
+        // Parse into locals only; member state is replaced at the
+        // single commit point below, so a rejected file (bad enum,
+        // bad index, missing field) leaves the current plan intact.
 
-    std::ostringstream stringify;
+        // Strict field accessors: JsonCpp's as*() silently defaults
+        // missing or mistyped fields (null -> 0/""/false), which
+        // would let a damaged file resume as a degenerate plan.
+        auto fail = []() -> std::runtime_error
+        {
+            return std::runtime_error("invalid persisted plan");
+        };
+        auto req_object = [&fail](const Json::Value & v)
+        {
+            if (!v.isObject())
+            {
+                throw fail();
+            }
+        };
+        auto req_str = [&fail](const Json::Value & v, const char * field)
+        {
+            if (!v.isMember(field) || !v[field].isString())
+            {
+                throw fail();
+            }
+            return v[field].asString();
+        };
+        auto opt_str = [&fail](const Json::Value & v, const char * field)
+        {
+            if (!v.isMember(field))
+            {
+                return std::string();
+            }
+            if (!v[field].isString())
+            {
+                throw fail();
+            }
+            return v[field].asString();
+        };
+        auto req_int = [&fail](const Json::Value & v, const char * field)
+        {
+            if (!v.isMember(field) || !v[field].isIntegral())
+            {
+                throw fail();
+            }
+            return v[field].asInt();
+        };
+        auto req_bool = [&fail](const Json::Value & v, const char * field)
+        {
+            if (!v.isMember(field) || !v[field].isBool())
+            {
+                throw fail();
+            }
+            return v[field].asBool();
+        };
+        auto req_array = [&fail](const Json::Value & v, const char * field) -> const Json::Value &
+        {
+            if (!v.isMember(field) || !v[field].isArray())
+            {
+                throw fail();
+            }
+            return v[field];
+        };
+        auto req_coord = [&fail, &req_array](const Json::Value & v, const char * field) -> df::coord
+        {
+            const Json::Value & a = req_array(v, field);
+            if (a.size() < 3 || !a[0].isIntegral() || !a[1].isIntegral() || !a[2].isIntegral())
+            {
+                throw fail();
+            }
+            return df::coord(a[0].asInt(), a[1].asInt(), a[2].asInt());
+        };
+        auto req_index = [&fail](const Json::Value & v, size_t size) -> size_t
+        {
+            if (!v.isIntegral() || v.asInt() < 0 || static_cast<size_t>(v.asInt()) >= size)
+            {
+                throw fail();
+            }
+            return static_cast<size_t>(v.asInt());
+        };
+        auto req_int_value = [&fail](const Json::Value & v) -> int32_t
+        {
+            if (!v.isIntegral())
+            {
+                throw fail();
+            }
+            return v.asInt();
+        };
+        auto req_str_value = [&fail](const Json::Value & v) -> std::string
+        {
+            if (!v.isString())
+            {
+                throw fail();
+            }
+            return v.asString();
+        };
+
+        // A furniture item belongs to exactly one room's layout.
+        // Reject duplicate indices: room destructors delete layout
+        // furniture, so the same item in two layouts (or twice in
+        // one) would double-free on cleanup or Plan destruction.
+        std::unordered_set<size_t> seen_layout;
+        for (unsigned int i = all["r"].size(); i > 0; i--)
+        {
+            all_rooms.push_back(new room(room_type::type(), df::coord(), df::coord()));
+        }
+        for (unsigned int i = all["f"].size(); i > 0; i--)
+        {
+            all_furniture.push_back(new furniture());
+        }
+
+        std::ostringstream stringify;
 
 #define ENUM_NAMES(name, type) \
-    std::map<std::string, name::type> name ## _names; \
-    for (int i = 0; i < name::_ ## name ## _count; i++) \
-    { \
-        stringify.str(std::string()); \
-        stringify.clear(); \
-        stringify << name::type(i); \
-        name ## _names[stringify.str()] = name::type(i); \
-    }
+        std::map<std::string, name::type> name ## _names; \
+        for (int i = 0; i < name::_ ## name ## _count; i++) \
+        { \
+            stringify.str(std::string()); \
+            stringify.clear(); \
+            stringify << name::type(i); \
+            name ## _names[stringify.str()] = name::type(i); \
+        }
 
-    ENUM_NAMES(task_type, type);
-    task_type_names["checkconstruct"] = task_type::check_construct;
-    task_type_names["checkfurnish"] = task_type::check_furnish;
-    task_type_names["checkidle"] = task_type::check_idle;
-    task_type_names["checkrooms"] = task_type::check_rooms;
-    task_type_names["digroom"] = task_type::dig_room;
-    task_type_names["wantdig"] = task_type::want_dig;
+        ENUM_NAMES(room_status, status);
+        ENUM_NAMES(room_type, type);
+        room_type_names["cemetary"] = room_type::cemetery;
+        room_type_names["garbagepit"] = room_type::corridor;
+        ENUM_NAMES(corridor_type, type);
+        corridor_type_names[""] = corridor_type::corridor;
+        ENUM_NAMES(farm_type, type);
+        ENUM_NAMES(stockpile_type, type);
+        ENUM_NAMES(nobleroom_type, type);
+        nobleroom_type_names["diningroom"] = nobleroom_type::dining;
+        ENUM_NAMES(outpost_type, type);
+        ENUM_NAMES(location_type, type);
+        ENUM_NAMES(cistern_type, type);
+        ENUM_NAMES(layout_type, type);
 
-    for (auto it = all["t"].begin(); it != all["t"].end(); it++)
-    {
-        task *t = new task(task_type_names.at((*it)["t"].asString()));
-        if (it->isMember("r"))
+        for (auto it = all_rooms.begin(); it != all_rooms.end(); it++)
         {
-            t->r = all_rooms.at((*it)["r"].asInt());
-        }
-        if (it->isMember("f"))
-        {
-            t->f = all_furniture.at((*it)["f"].asInt());
-        }
-        if (it->isMember("l"))
-        {
-            t->last_status = (*it)["l"].asString();
-        }
-        if (it->isMember("i"))
-        {
-            t->item_id = (*it)["i"].asInt();
-        }
-        if (t->type == task_type::furnish || t->type == task_type::check_furnish)
-        {
-            tasks_furniture.push_back(t);
-        }
-        else
-        {
-            tasks_generic.push_back(t);
-        }
-    }
-
-    ENUM_NAMES(room_status, status);
-    ENUM_NAMES(room_type, type);
-    room_type_names["cemetary"] = room_type::cemetery;
-    room_type_names["garbagepit"] = room_type::corridor;
-    ENUM_NAMES(corridor_type, type);
-    corridor_type_names[""] = corridor_type::corridor;
-    ENUM_NAMES(farm_type, type);
-    ENUM_NAMES(stockpile_type, type);
-    ENUM_NAMES(nobleroom_type, type);
-    nobleroom_type_names["diningroom"] = nobleroom_type::dining;
-    ENUM_NAMES(outpost_type, type);
-    ENUM_NAMES(location_type, type);
-    ENUM_NAMES(cistern_type, type);
-    ENUM_NAMES(layout_type, type);
-
-    for (auto it = all_rooms.begin(); it != all_rooms.end(); it++)
-    {
-        const Json::Value & r = all["r"][Json::ArrayIndex(it - all_rooms.begin())];
-        (*it)->status = room_status_names.at(r["status"].asString());
-        (*it)->type = room_type_names.at(r["type"].asString());
-        if (r.isMember("subtype"))
-        {
-            switch ((*it)->type)
+            const Json::Value & r = all["r"][Json::ArrayIndex(it - all_rooms.begin())];
+            req_object(r);
+            (*it)->status = room_status_names.at(req_str(r, "status"));
+            (*it)->type = room_type_names.at(req_str(r, "type"));
+            if (r.isMember("subtype"))
             {
-            case room_type::corridor:
-                (*it)->corridor_type = corridor_type_names.at(r["subtype"].asString());
-                break;
-            case room_type::farmplot:
-                (*it)->farm_type = farm_type_names.at(r["subtype"].asString());
-                break;
-            case room_type::workshop:
-            {
-                if (find_enum_item(&(*it)->workshop_type, r["subtype"].asString()))
+                if (!r["subtype"].isString())
                 {
-                    break;
+                    throw fail();
                 }
-                if (find_enum_item(&(*it)->furnace_type, r["subtype"].asString()))
+                switch ((*it)->type)
                 {
-                    (*it)->type = room_type::furnace;
+                case room_type::corridor:
+                    (*it)->corridor_type = corridor_type_names.at(r["subtype"].asString());
                     break;
-                }
-                if (r["subtype"].asString() == "TradeDepot")
-                {
-                    (*it)->type = room_type::tradedepot;
+                case room_type::farmplot:
+                    (*it)->farm_type = farm_type_names.at(r["subtype"].asString());
                     break;
-                }
-                std::string subtype(r["subtype"].asString());
-                for (auto it2 = subtype.begin(); it2 != subtype.end(); it2++)
+                case room_type::workshop:
                 {
-                    if (isupper(*it2) && !(*it)->raw_type.empty())
+                    if (find_enum_item(&(*it)->workshop_type, r["subtype"].asString()))
                     {
-                        (*it)->raw_type.push_back('_');
+                        break;
                     }
-                    (*it)->raw_type.push_back(toupper(*it2));
+                    if (find_enum_item(&(*it)->furnace_type, r["subtype"].asString()))
+                    {
+                        (*it)->type = room_type::furnace;
+                        break;
+                    }
+                    if (r["subtype"].asString() == "TradeDepot")
+                    {
+                        (*it)->type = room_type::tradedepot;
+                        break;
+                    }
+                    std::string subtype(r["subtype"].asString());
+                    for (auto it2 = subtype.begin(); it2 != subtype.end(); it2++)
+                    {
+                        if (isupper(*it2) && !(*it)->raw_type.empty())
+                        {
+                            (*it)->raw_type.push_back('_');
+                        }
+                        (*it)->raw_type.push_back(toupper(*it2));
+                    }
+                    (*it)->workshop_type = workshop_type::Custom;
+                    break;
                 }
-                (*it)->workshop_type = workshop_type::Custom;
-                break;
+                case room_type::stockpile:
+                    (*it)->stockpile_type = stockpile_type_names.at(r["subtype"].asString());
+                    break;
+                case room_type::nobleroom:
+                    (*it)->nobleroom_type = nobleroom_type_names.at(r["subtype"].asString());
+                    break;
+                case room_type::outpost:
+                    (*it)->outpost_type = outpost_type_names.at(r["subtype"].asString());
+                    break;
+                case room_type::location:
+                    (*it)->location_type = location_type_names.at(r["subtype"].asString());
+                    break;
+                case room_type::cistern:
+                    (*it)->cistern_type = cistern_type_names.at(r["subtype"].asString());
+                    break;
+                default:
+                    assert(r["subtype"].asString().empty());
+                    break;
+                }
             }
-            case room_type::stockpile:
-                (*it)->stockpile_type = stockpile_type_names.at(r["subtype"].asString());
-                break;
-            case room_type::nobleroom:
-                (*it)->nobleroom_type = nobleroom_type_names.at(r["subtype"].asString());
-                break;
-            case room_type::outpost:
-                (*it)->outpost_type = outpost_type_names.at(r["subtype"].asString());
-                break;
-            case room_type::location:
-                (*it)->location_type = location_type_names.at(r["subtype"].asString());
-                break;
-            case room_type::cistern:
-                (*it)->cistern_type = cistern_type_names.at(r["subtype"].asString());
-                break;
-            default:
-                assert(r["subtype"].asString().empty());
-                break;
-            }
-        }
-        else
-        {
-            if (r.isMember("corridor_type"))
-                (*it)->corridor_type = corridor_type_names.at(r["corridor_type"].asString());
-            if (r.isMember("farm_type"))
-                (*it)->farm_type = farm_type_names.at(r["farm_type"].asString());
-            if (r.isMember("stockpile_type"))
-                (*it)->stockpile_type = stockpile_type_names.at(r["stockpile_type"].asString());
-            if (r.isMember("nobleroom_type"))
-                (*it)->nobleroom_type = nobleroom_type_names.at(r["nobleroom_type"].asString());
-            if (r.isMember("outpost_type"))
-                (*it)->outpost_type = outpost_type_names.at(r["outpost_type"].asString());
-            if (r.isMember("location_type"))
-                (*it)->location_type = location_type_names.at(r["location_type"].asString());
-            if (r.isMember("cistern_type"))
-                (*it)->cistern_type = cistern_type_names.at(r["cistern_type"].asString());
-            if (r.isMember("workshop_type"))
-                find_enum_item(&(*it)->workshop_type, r["workshop_type"].asString());
-            if (r.isMember("furnace_type"))
-                find_enum_item(&(*it)->furnace_type, r["furnace_type"].asString());
-            if (r.isMember("raw_type"))
-                (*it)->raw_type = r["raw_type"].asString();
-        }
-        (*it)->comment = r["comment"].asString();
-        (*it)->min.x = r["min"][0].asInt();
-        (*it)->min.y = r["min"][1].asInt();
-        (*it)->min.z = r["min"][2].asInt();
-        (*it)->max.x = r["max"][0].asInt();
-        (*it)->max.y = r["max"][1].asInt();
-        (*it)->max.z = r["max"][2].asInt();
-        for (auto it_ = r["accesspath"].begin(); it_ != r["accesspath"].end(); it_++)
-        {
-            (*it)->accesspath.push_back(all_rooms.at(it_->asInt()));
-        }
-        for (auto it_ = r["layout"].begin(); it_ != r["layout"].end(); it_++)
-        {
-            (*it)->layout.push_back(all_furniture.at(it_->asInt()));
-        }
-        (*it)->owner = r["owner"].asInt();
-        (*it)->bld_id = r["bld_id"].asInt();
-        (*it)->squad_id = r["squad_id"].asInt();
-        (*it)->level = r["level"].asInt();
-        (*it)->noblesuite = r["noblesuite"].asInt();
-        if (r.isMember("queue"))
-        {
-            (*it)->queue = r["queue"].asInt();
-        }
-        if (r.isMember("workshop"))
-        {
-            (*it)->workshop = all_rooms.at(r["workshop"].asInt());
-        }
-        for (auto it_ = r["users"].begin(); it_ != r["users"].end(); it_++)
-        {
-            (*it)->users.insert(it_->asInt());
-        }
-        if ((*it)->type == room_type::pasture)
-        {
-            ai.pop.pet_check.insert((*it)->users.begin(), (*it)->users.end());
-        }
-        (*it)->channel_enable.x = r["channel_enable"][0].asInt();
-        (*it)->channel_enable.y = r["channel_enable"][1].asInt();
-        (*it)->channel_enable.z = r["channel_enable"][2].asInt();
-        for (auto it_ = r["stock_disable"].begin(); it_ != r["stock_disable"].end(); it_++)
-        {
-            df::stockpile_list disable;
-            if (find_enum_item(&disable, it_->asString()))
+            else
             {
+                if (r.isMember("corridor_type"))
+                    (*it)->corridor_type = corridor_type_names.at(opt_str(r, "corridor_type"));
+                if (r.isMember("farm_type"))
+                    (*it)->farm_type = farm_type_names.at(opt_str(r, "farm_type"));
+                if (r.isMember("stockpile_type"))
+                    (*it)->stockpile_type = stockpile_type_names.at(opt_str(r, "stockpile_type"));
+                if (r.isMember("nobleroom_type"))
+                    (*it)->nobleroom_type = nobleroom_type_names.at(opt_str(r, "nobleroom_type"));
+                if (r.isMember("outpost_type"))
+                    (*it)->outpost_type = outpost_type_names.at(opt_str(r, "outpost_type"));
+                if (r.isMember("location_type"))
+                    (*it)->location_type = location_type_names.at(opt_str(r, "location_type"));
+                if (r.isMember("cistern_type"))
+                    (*it)->cistern_type = cistern_type_names.at(opt_str(r, "cistern_type"));
+                if (r.isMember("workshop_type"))
+                {
+                    if (!find_enum_item(&(*it)->workshop_type, opt_str(r, "workshop_type")))
+                    {
+                        throw fail();
+                    }
+                }
+                if (r.isMember("furnace_type"))
+                {
+                    if (!find_enum_item(&(*it)->furnace_type, opt_str(r, "furnace_type")))
+                    {
+                        throw fail();
+                    }
+                }
+                if (r.isMember("raw_type"))
+                    (*it)->raw_type = opt_str(r, "raw_type");
+            }
+            (*it)->comment = req_str(r, "comment");
+            (*it)->min = req_coord(r, "min");
+            (*it)->max = req_coord(r, "max");
+            for (auto it_ = req_array(r, "accesspath").begin(); it_ != req_array(r, "accesspath").end(); it_++)
+            {
+                (*it)->accesspath.push_back(all_rooms[req_index(*it_, all_rooms.size())]);
+            }
+            for (auto it_ = req_array(r, "layout").begin(); it_ != req_array(r, "layout").end(); it_++)
+            {
+                size_t idx = req_index(*it_, all_furniture.size());
+                if (!seen_layout.insert(idx).second)
+                {
+                    throw fail();
+                }
+                (*it)->layout.push_back(all_furniture[idx]);
+            }
+            (*it)->owner = req_int(r, "owner");
+            (*it)->bld_id = req_int(r, "bld_id");
+            (*it)->squad_id = req_int(r, "squad_id");
+            (*it)->level = req_int(r, "level");
+            (*it)->noblesuite = req_int(r, "noblesuite");
+            if (r.isMember("queue"))
+            {
+                (*it)->queue = req_int_value(r["queue"]);
+            }
+            if (r.isMember("workshop"))
+            {
+                (*it)->workshop = all_rooms[req_index(r["workshop"], all_rooms.size())];
+            }
+            for (auto it_ = req_array(r, "users").begin(); it_ != req_array(r, "users").end(); it_++)
+            {
+                (*it)->users.insert(req_int_value(*it_));
+            }
+            (*it)->channel_enable = req_coord(r, "channel_enable");
+            for (auto it_ = req_array(r, "stock_disable").begin(); it_ != req_array(r, "stock_disable").end(); it_++)
+            {
+                df::stockpile_list disable;
+                if (!find_enum_item(&disable, req_str_value(*it_)))
+                {
+                    throw fail();
+                }
                 (*it)->stock_disable.insert(disable);
             }
-        }
-        (*it)->stock_specific1 = r["stock_specific1"].asBool();
-        (*it)->stock_specific2 = r["stock_specific2"].asBool();
-        if (r["has_users"].isBool())
-        {
-            if (r["has_users"].asBool())
+            (*it)->stock_specific1 = req_bool(r, "stock_specific1");
+            (*it)->stock_specific2 = req_bool(r, "stock_specific2");
+            if (!r.isMember("has_users") || (!r["has_users"].isBool() && !r["has_users"].isIntegral()))
             {
-                switch ((*it)->type)
+                throw fail();
+            }
+            if (r["has_users"].isBool())
+            {
+                if (r["has_users"].asBool())
                 {
-                    case room_type::farmplot:
-                        (*it)->has_users = 13;
-                        break;
-                    default:
-                        (*it)->has_users = 1;
-                        break;
+                    switch ((*it)->type)
+                    {
+                        case room_type::farmplot:
+                            (*it)->has_users = 13;
+                            break;
+                        default:
+                            (*it)->has_users = 1;
+                            break;
+                    }
+                }
+                else
+                {
+                    (*it)->has_users = 0;
                 }
             }
             else
             {
-                (*it)->has_users = 0;
+                (*it)->has_users = size_t(r["has_users"].asLargestUInt());
             }
-        }
-        else
-        {
-            (*it)->has_users = size_t(r["has_users"].asLargestUInt());
-        }
-        (*it)->furnished = r["furnished"].asBool();
-        (*it)->queue_dig = r["queue_dig"].asBool();
-        (*it)->temporary = r["temporary"].asBool();
-        (*it)->outdoor = r["outdoor"].asBool();
-        (*it)->channeled = r["channeled"].asBool();
-        if (r.isMember("build_when_accessible"))
-        {
-            (*it)->build_when_accessible = r["build_when_accessible"].asBool();
-        }
-        if (r.isMember("required_value"))
-        {
-            (*it)->required_value = r["required_value"].asInt();
-        }
-        if (r.isMember("data1"))
-        {
-            (*it)->data1 = r["data1"].asInt();
-        }
-        if (r.isMember("data2"))
-        {
-            (*it)->data2 = r["data2"].asInt();
+            (*it)->furnished = req_bool(r, "furnished");
+            (*it)->queue_dig = req_bool(r, "queue_dig");
+            (*it)->temporary = req_bool(r, "temporary");
+            (*it)->outdoor = req_bool(r, "outdoor");
+            (*it)->channeled = req_bool(r, "channeled");
+            if (r.isMember("build_when_accessible"))
+            {
+                (*it)->build_when_accessible = req_bool(r, "build_when_accessible");
+            }
+            if (r.isMember("required_value"))
+            {
+                (*it)->required_value = req_int_value(r["required_value"]);
+            }
+            if (r.isMember("data1"))
+            {
+                (*it)->data1 = req_int_value(r["data1"]);
+            }
+            if (r.isMember("data2"))
+            {
+                (*it)->data2 = req_int_value(r["data2"]);
+            }
         }
 
-        rooms_and_corridors.push_back(*it);
-    }
-
-    for (auto it = all_furniture.begin(); it != all_furniture.end(); it++)
-    {
-        const Json::Value & f = all["f"][Json::ArrayIndex(it - all_furniture.begin())];
-        if (f.isMember("type"))
+        for (auto it = all_furniture.begin(); it != all_furniture.end(); it++)
         {
-            (*it)->type = layout_type_names.at(f["type"].asString());
-        }
-        else
-        {
-            if (f["item"].asString() == "")
+            const Json::Value & f = all["f"][Json::ArrayIndex(it - all_furniture.begin())];
+            req_object(f);
+            if (f.isMember("type"))
             {
-                (*it)->type = layout_type::none;
+                (*it)->type = layout_type_names.at(req_str(f, "type"));
             }
-            else if (f["item"].asString() == "archerytarget")
+            else
             {
-                (*it)->type = layout_type::archery_target;
-            }
-            else if (f["item"].asString() == "armorstand")
-            {
-                (*it)->type = layout_type::armor_stand;
-            }
-            else if (f["item"].asString() == "bed")
-            {
-                (*it)->type = layout_type::bed;
-            }
-            else if (f["item"].asString() == "bookcase")
-            {
-                (*it)->type = layout_type::bookcase;
-            }
-            else if (f["item"].asString() == "cabinet")
-            {
-                (*it)->type = layout_type::cabinet;
-            }
-            else if (f["item"].asString() == "chair")
-            {
-                (*it)->type = layout_type::chair;
-            }
-            else if (f["item"].asString() == "chest")
-            {
-                (*it)->type = layout_type::chest;
-            }
-            else if (f["item"].asString() == "coffin")
-            {
-                (*it)->type = layout_type::coffin;
-            }
-            else if (f["item"].asString() == "door")
-            {
-                (*it)->type = layout_type::door;
-            }
-            else if (f["item"].asString() == "floodgate")
-            {
-                (*it)->type = layout_type::floodgate;
-            }
-            else if (f["item"].asString() == "gear_assembly")
-            {
-                (*it)->type = layout_type::gear_assembly;
-            }
-            else if (f["item"].asString() == "hatch")
-            {
-                (*it)->type = layout_type::hatch;
-            }
-            else if (f["item"].asString() == "hive")
-            {
-                (*it)->type = layout_type::hive;
-            }
-            else if (f["item"].asString() == "nestbox")
-            {
-                (*it)->type = layout_type::nest_box;
-            }
-            else if (f["item"].asString() == "roller")
-            {
-                (*it)->type = layout_type::roller;
-            }
-            else if (f["item"].asString() == "table")
-            {
-                (*it)->type = layout_type::table;
-            }
-            else if (f["item"].asString() == "tractionbench")
-            {
-                (*it)->type = layout_type::traction_bench;
-            }
-            else if (f["item"].asString() == "trap")
-            {
-                if (f["subtype"].asString() == "cage")
+                if (!f.isMember("item") || !f["item"].isString())
                 {
-                    (*it)->type = layout_type::cage_trap;
+                    throw fail();
                 }
-                else if (f["subtype"].asString() == "lever")
+                if (f["item"].asString() == "")
                 {
-                    (*it)->type = layout_type::lever;
+                    (*it)->type = layout_type::none;
                 }
-                else if (f["subtype"].asString() == "trackstop")
+                else if (f["item"].asString() == "archerytarget")
                 {
-                    (*it)->type = layout_type::track_stop;
+                    (*it)->type = layout_type::archery_target;
+                }
+                else if (f["item"].asString() == "armorstand")
+                {
+                    (*it)->type = layout_type::armor_stand;
+                }
+                else if (f["item"].asString() == "bed")
+                {
+                    (*it)->type = layout_type::bed;
+                }
+                else if (f["item"].asString() == "bookcase")
+                {
+                    (*it)->type = layout_type::bookcase;
+                }
+                else if (f["item"].asString() == "cabinet")
+                {
+                    (*it)->type = layout_type::cabinet;
+                }
+                else if (f["item"].asString() == "chair")
+                {
+                    (*it)->type = layout_type::chair;
+                }
+                else if (f["item"].asString() == "chest")
+                {
+                    (*it)->type = layout_type::chest;
+                }
+                else if (f["item"].asString() == "coffin")
+                {
+                    (*it)->type = layout_type::coffin;
+                }
+                else if (f["item"].asString() == "door")
+                {
+                    (*it)->type = layout_type::door;
+                }
+                else if (f["item"].asString() == "floodgate")
+                {
+                    (*it)->type = layout_type::floodgate;
+                }
+                else if (f["item"].asString() == "gear_assembly")
+                {
+                    (*it)->type = layout_type::gear_assembly;
+                }
+                else if (f["item"].asString() == "hatch")
+                {
+                    (*it)->type = layout_type::hatch;
+                }
+                else if (f["item"].asString() == "hive")
+                {
+                    (*it)->type = layout_type::hive;
+                }
+                else if (f["item"].asString() == "nestbox")
+                {
+                    (*it)->type = layout_type::nest_box;
+                }
+                else if (f["item"].asString() == "roller")
+                {
+                    (*it)->type = layout_type::roller;
+                }
+                else if (f["item"].asString() == "table")
+                {
+                    (*it)->type = layout_type::table;
+                }
+                else if (f["item"].asString() == "tractionbench")
+                {
+                    (*it)->type = layout_type::traction_bench;
+                }
+                else if (f["item"].asString() == "trap")
+                {
+                    if (!f.isMember("subtype") || !f["subtype"].isString())
+                    {
+                        throw fail();
+                    }
+                    if (f["subtype"].asString() == "cage")
+                    {
+                        (*it)->type = layout_type::cage_trap;
+                    }
+                    else if (f["subtype"].asString() == "lever")
+                    {
+                        (*it)->type = layout_type::lever;
+                    }
+                    else if (f["subtype"].asString() == "trackstop")
+                    {
+                        (*it)->type = layout_type::track_stop;
+                    }
+                    else
+                    {
+                        throw fail();
+                    }
+                }
+                else if (f["item"].asString() == "vertical_axle")
+                {
+                    (*it)->type = layout_type::vertical_axle;
+                }
+                else if (f["item"].asString() == "weaponrack")
+                {
+                    (*it)->type = layout_type::weapon_rack;
+                }
+                else if (f["item"].asString() == "well")
+                {
+                    (*it)->type = layout_type::well;
+                }
+                else
+                {
+                    throw fail();
                 }
             }
-            else if (f["item"].asString() == "vertical_axle")
+            if (!find_enum_item(&(*it)->construction, req_str(f, "construction")) ||
+                !find_enum_item(&(*it)->dig, req_str(f, "dig")))
             {
-                (*it)->type = layout_type::vertical_axle;
+                throw fail();
             }
-            else if (f["item"].asString() == "weaponrack")
+            (*it)->bld_id = req_int(f, "bld_id");
+            (*it)->pos.x = req_int(f, "x");
+            (*it)->pos.y = req_int(f, "y");
+            (*it)->pos.z = req_int(f, "z");
+            if (f.isMember("target"))
             {
-                (*it)->type = layout_type::weapon_rack;
+                (*it)->target = all_furniture[req_index(f["target"], all_furniture.size())];
             }
-            else if (f["item"].asString() == "well")
+            for (auto it_ = req_array(f, "users").begin(); it_ != req_array(f, "users").end(); it_++)
             {
-                (*it)->type = layout_type::well;
+                (*it)->users.insert(req_int_value(*it_));
             }
-        }
-        find_enum_item(&(*it)->construction, f["construction"].asString());
-        find_enum_item(&(*it)->dig, f["dig"].asString());
-        (*it)->bld_id = f["bld_id"].asInt();
-        (*it)->pos.x = f["x"].asInt();
-        (*it)->pos.y = f["y"].asInt();
-        (*it)->pos.z = f["z"].asInt();
-        if (f.isMember("target"))
-        {
-            (*it)->target = all_furniture.at(f["target"].asInt());
-        }
-        for (auto it_ = f["users"].begin(); it_ != f["users"].end(); it_++)
-        {
-            ai.pop.citizen.insert(it_->asInt());
-            (*it)->users.insert(it_->asInt());
-        }
-        if (f["has_users"].isBool())
-        {
-            if (f["has_users"].asBool())
+            if (!f.isMember("has_users") || (!f["has_users"].isBool() && !f["has_users"].isIntegral()))
             {
-                switch ((*it)->type)
+                throw fail();
+            }
+            if (f["has_users"].isBool())
+            {
+                if (f["has_users"].asBool())
                 {
-                    case layout_type::archery_target:
-                        (*it)->has_users = 10;
-                        break;
-                    case layout_type::weapon_rack:
-                        (*it)->has_users = 4;
-                        break;
-                    case layout_type::chair:
-                        (*it)->has_users = 2;
-                        break;
-                    case layout_type::table:
-                        (*it)->has_users = 2;
-                        break;
-                    default:
-                        (*it)->has_users = 1;
-                        break;
+                    switch ((*it)->type)
+                    {
+                        case layout_type::archery_target:
+                            (*it)->has_users = 10;
+                            break;
+                        case layout_type::weapon_rack:
+                            (*it)->has_users = 4;
+                            break;
+                        case layout_type::chair:
+                            (*it)->has_users = 2;
+                            break;
+                        case layout_type::table:
+                            (*it)->has_users = 2;
+                            break;
+                        default:
+                            (*it)->has_users = 1;
+                            break;
+                    }
+                }
+                else
+                {
+                    (*it)->has_users = 0;
                 }
             }
             else
             {
-                (*it)->has_users = 0;
+                (*it)->has_users = size_t(f["has_users"].asLargestUInt());
+            }
+            (*it)->ignore = req_bool(f, "ignore");
+            (*it)->makeroom = req_bool(f, "makeroom");
+            (*it)->internal = req_bool(f, "internal");
+            if (f.isMember("comment"))
+            {
+                (*it)->comment = req_str(f, "comment");
+            }
+            else if (f.isMember("way") && f["way"].isString() && !f["way"].asString().empty())
+            {
+                (*it)->comment = f["way"].asString();
+                (*it)->internal = (*it)->comment == "in";
             }
         }
-        else
+
+        // All records validated: commit. Replace member state
+        // atomically and rebuild the derived indexes.
+        if (!all.isMember("entrance"))
         {
-            (*it)->has_users = size_t(f["has_users"].asLargestUInt());
+            throw fail();
         }
-        (*it)->ignore = f["ignore"].asBool();
-        (*it)->makeroom = f["makeroom"].asBool();
-        (*it)->internal = f["internal"].asBool();
-        if (f.isMember("comment"))
+        room * new_entrance = all_rooms[req_index(all["entrance"], all_rooms.size())];
+        for (auto it = rooms_and_corridors.begin(); it != rooms_and_corridors.end(); it++)
         {
-            (*it)->comment = f["comment"].asString();
+            delete *it;
         }
-        else if (f.isMember("way") && !f["way"].asString().empty())
+        rooms_and_corridors = all_rooms;
+        swapped = true;
+        fort_entrance = new_entrance;
+        selected_room = nullptr;
+        single_room_done = false;
+        room_category.clear();
+        room_by_z.clear();
+        categorize_all();
+
+        // Restore the runtime progress state Plan::update() relies on.
+        // dig_next_room() skips dug/finished/designated rooms, so a
+        // fresh dig_order with dig_next == 0 is safe: only undug rooms
+        // can be (re)designated, never duplicating existing jobs.
+        setup_done = true;
+        layout_rejected = false;
+        blocked_reason.clear();
+        build_dig_order();
+        selected_room = nullptr;
+        single_room_done = false;
+        for (room *r : dig_order)
         {
-            (*it)->comment = f["way"].asString();
-            (*it)->internal = (*it)->comment == "in";
+            if (r->status == room_status::dig)
+            {
+                selected_room = r;
+            }
+            else if (r->status == room_status::dug || r->status == room_status::finished)
+            {
+                single_room_done = true;
+                if (!selected_room)
+                {
+                    selected_room = r;
+                }
+            }
         }
+        return true;
     }
-
-    if (all.isMember("entrance"))
+    catch (const std::exception &)
     {
-        fort_entrance = all_rooms.at(all["entrance"].asInt());
-    }
-    else
-    {
-        fort_entrance = rooms_and_corridors.at(0);
-    }
-    categorize_all();
-
-    if (all.isMember("p"))
-    {
-        std::string error;
-        priorities_from_json(priorities, all["p"], error);
-    }
-
-    if (all.isMember("s"))
-    {
-        std::string error;
-        Watch.from_json(all["s"], error);
-    }
-
-    if (all.isMember("military_min") && all.isMember("military_max") && all["military_min"].isIntegral() && all["military_max"].isIntegral() &&
-        all["military_min"].asInt() >= 0 && all["military_max"].asInt() <= 100 && all["military_min"].asInt() <= all["military_max"].asInt())
-    {
-        ai.pop.military_min = all["military_min"].asInt();
-        ai.pop.military_max = all["military_max"].asInt();
+        // Reject rather than leave a half-populated plan behind.
+        // Before the swap, member state was not touched, so only
+        // the locally built objects need freeing: room destructors
+        // delete their layout furniture, so skip furniture already
+        // owned by a room to avoid double-free. After the swap the
+        // new rooms belong to the member vector and are freed by
+        // Plan::~Plan() or the next commit.
+        if (swapped)
+        {
+            return false;
+        }
+        std::unordered_set<furniture *> owned;
+        for (room * r : all_rooms)
+        {
+            for (furniture * f : r->layout)
+            {
+                owned.insert(f);
+            }
+            delete r;
+        }
+        for (furniture * f : all_furniture)
+        {
+            if (!owned.count(f))
+            {
+                delete f;
+            }
+        }
+        return false;
     }
 }

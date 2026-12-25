@@ -47,6 +47,7 @@ SET(PROJECT_SRCS
     plan_setup.cpp
     plan_setup.h
     plan_setup_blueprint.cpp
+    plan_persist.cpp
     plan_priorities.h
     population.cpp
     population.h

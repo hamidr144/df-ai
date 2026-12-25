@@ -90,9 +90,29 @@ command_result AI::startup(color_ostream & out)
         out << "df-ai: refusing to start: no map is loaded." << std::endl;
         return CR_FAILURE;
     }
+    // Resume a saved plan when one exists for this save. A present
+    // but incompatible file is rejected: re-placing a fresh layout
+    // over an established fort would duplicate rooms and jobs.
+    bool file_present = false;
+    if (plan.resume(out, file_present))
+    {
+        return CR_OK;
+    }
+    if (file_present)
+    {
+        out << "df-ai: refusing to start: saved plan is missing fields, "
+               "has an incompatible format version, or belongs to a "
+               "different save." << std::endl;
+        return CR_FAILURE;
+    }
     // Plan::startup() always returns CR_OK with a map loaded; an
     // unsuitable site is reported through Plan::status(), not here.
     return plan.startup(out);
+}
+
+command_result AI::persist(color_ostream & out)
+{
+    return plan.persist(out);
 }
 
 void AI::update(color_ostream & out)

@@ -56,6 +56,9 @@ public:
     void debug(color_ostream & out, const std::string & str);
 
     command_result startup(color_ostream & out);
+    // Saves the plan to the current save folder; called on disable,
+    // shutdown and map unload before the AI object is dropped.
+    command_result persist(color_ostream & out);
     // One plugin_onupdate pass: refresh the citizen list and drive the
     // single-room plan. No synthetic input, pause/camera or dfplex use.
     void update(color_ostream & out);

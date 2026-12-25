@@ -27,9 +27,10 @@ class AI;
 // assignment of citizens to the resulting beds/jobs. Digging and
 // construction are synchronous and map-API-only: Buildings::*,
 // world->manager_orders and unit labours. No ExclusiveCallback /
-// viewscreen replay, smoothing, cisterns, persistence, trade or
-// military. Queued vs completed construction is tracked per room
-// and per furniture slot and reported by status().
+// viewscreen replay, smoothing, cisterns, trade or military.
+// Persistence (plan_persist.cpp) saves the plan into the current
+// save folder on disable/unload and resumes it on enable only
+// when the saved format version and save_dir match this world.
 class Plan
 {
     AI & ai;
@@ -139,6 +140,25 @@ private:
     bool office_exists_for(df::unit *manager) const;
     bool appoint_manager(color_ostream & out, df::unit *unit);
     bool create_office(color_ostream & out, df::unit *manager);
+
+public:
+    // Persistence (plan_persist.cpp). persist() serializes the plan
+    // fully in memory, then writes it to
+    // data/save/<save folder>/df-ai-plan.dat; resume() loads it back
+    // when the file exists, sets file_present, and returns true only
+    // when the format version and save_dir match this world. load()
+    // parses into locals and commits only on full success, so a
+    // present-but-invalid file is rejected without touching state.
+    command_result persist(color_ostream & out);
+    // Static: the `ai reset` recovery command must work while the
+    // plugin is disabled, when no Plan/AI instance exists.
+    static command_result unpersist(color_ostream & out);
+    bool resume(color_ostream & out, bool & file_present);
+    bool load(std::istream & in);
+
+private:
+    static std::string persist_path();
+    void save(std::ostream & out);
 };
 
 struct farm_allowed_materials_t

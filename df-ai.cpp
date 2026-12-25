@@ -42,6 +42,9 @@ DFhackCExport command_result plugin_init(color_ostream & out, std::vector<Plugin
         "  Validates the installed blueprints. Works while the plugin is disabled.\n"
         "ai validate <file>\n"
         "  Validates the installed blueprints and writes the room layouts to <file>.\n"
+        "ai reset\n"
+        "  Deletes the saved plan for the current save (df-ai-plan.dat),\n"
+        "  so the next enable places a fresh layout. Only while disabled.\n"
     ));
 
     return CR_OK;
@@ -50,6 +53,10 @@ DFhackCExport command_result plugin_init(color_ostream & out, std::vector<Plugin
 // This is called right before the plugin library is removed from memory.
 DFhackCExport command_result plugin_shutdown(color_ostream & out)
 {
+    if (dwarfAI && dwarfAI->persist(out) != CR_OK)
+    {
+        out << "df-ai: persist failed on shutdown." << std::endl;
+    }
     enabled = false;
     dwarfAI.reset();
     return CR_OK;
@@ -59,6 +66,10 @@ DFhackCExport command_result plugin_enable(color_ostream & out, bool enable)
 {
     if (!enable)
     {
+        if (dwarfAI && dwarfAI->persist(out) != CR_OK)
+        {
+            out << "df-ai: persist failed on disable." << std::endl;
+        }
         enabled = false;
         dwarfAI.reset();
         return CR_OK;
@@ -182,6 +193,20 @@ command_result ai_command(color_ostream & out, std::vector<std::string> & args)
         return CR_OK;
     }
 
+    if (args.size() == 1 && args[0] == "reset")
+    {
+        if (dwarfAI)
+        {
+            out << "df-ai: refusing reset while enabled; disable df-ai first." << std::endl;
+            return CR_FAILURE;
+        }
+        // Recovery path for a present-but-incompatible saved plan,
+        // which otherwise blocks enable forever. The next enable
+        // then places a fresh layout (still refused while dig
+        // designations survive, as before).
+        return Plan::unpersist(out) == CR_OK ? CR_OK : CR_FAILURE;
+    }
+
     if (args.empty())
     {
         out << "df-ai is " << (enabled ? "enabled" : "disabled") << std::endl;
@@ -205,6 +230,18 @@ command_result ai_command(color_ostream & out, std::vector<std::string> & args)
 
 DFhackCExport command_result plugin_onstatechange(color_ostream & out, state_change_event event)
 {
+    if ((event == SC_BEGIN_UNLOAD || event == SC_MAP_UNLOADED) && dwarfAI)
+    {
+        // Save while the world is still current so the plan can be
+        // resumed after a reload of this save. SC_MAP_UNLOADED is
+        // the save->quit-to-title->reload path: SC_BEGIN_UNLOAD
+        // only fires when the plugin itself is unloaded, and the
+        // old code dropped dwarfAI on map unload without saving.
+        if (dwarfAI->persist(out) != CR_OK)
+        {
+            out << "df-ai: persist failed on unload." << std::endl;
+        }
+    }
     if (event == SC_MAP_UNLOADED || event == SC_WORLD_UNLOADED || event == SC_BEGIN_UNLOAD)
     {
         enabled = false;
