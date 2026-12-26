@@ -237,17 +237,21 @@ bool PlanSetup::build_single(const blueprints_t & blueprints, const blueprint_pl
     //    templates expose, and can_add_room() requires solid rock
     //    above an indoor room, so a farm may only be placeable from
     //    a corridor on the second underground level or deeper. Try a
-    //    farm after each corridor (capped at 4 corridors) instead of
-    //    placing a single corridor and hoping it is deep enough.
+    //    farm after each corridor instead of placing a single
+    //    corridor and hoping it is deep enough. The corridor cap is
+    //    8 (not 4 as in the bedroom/workshop phases): farmplots also
+    //    require soil floors, and soil pockets are rarer than exits,
+    //    so more corridors are needed to find a placeable farm
+    //    (region49 placed no farmplot with a cap of 4).
     if (!has_farmplot())
     {
         size_t corridors_added = 0;
         size_t merged_failures = 0;
-        for (size_t round = 0; round < 20 && !has_farmplot() && merged_failures < plan.max_failures; round++)
+        for (size_t round = 0; round < 40 && !has_farmplot() && merged_failures < plan.max_failures; round++)
         {
             bool progress = false;
 
-            if (corridors_added < 4)
+            if (corridors_added < 8)
             {
                 std::vector<const room_blueprint *> available;
                 find_available_blueprints_corridor(available, counts, instance_counts, blueprints, plan);
