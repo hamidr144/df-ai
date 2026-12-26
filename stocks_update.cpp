@@ -3,7 +3,7 @@
 
 #include "modules/Maps.h"
 
-#include <unordered_set>
+#include <set>
 
 #include "df/global_objects.h"
 #include "df/item.h"
@@ -69,18 +69,22 @@ void Stocks::update(color_ostream & out)
         count_total[spec.key] = total;
     }
     // Drink-capable crops: count PLANT / PLANT_GROWTH items whose
-    // plant material belongs to a DRINK-flagged plant_raw. queue_need
-    // in the legacy stack keyed these off drink_plants/drink_fruits
-    // sets that the slim Stocks never built, so drink brewing had no
-    // input counts at all. Material indices come from
-    // plant_raw::material_defs, not from the plants.all position.
+    // material is that of a DRINK-flagged plant_raw. queue_need in
+    // the legacy stack keyed these off drink_plants/drink_fruits
+    // sets that the slim Stocks never built, so drink brewing had
+    // no input counts at all. Match the full (material type, index)
+    // pair from plant_raw::material_defs: plant materials are not
+    // type 0 (verified live on region46: plump helmet items are
+    // material 419:173), and the index alone is not unique across
+    // material types.
     {
-        std::unordered_set<int32_t> drink_mats;
+        std::set<std::pair<int32_t, int32_t>> drink_mats;
         for (auto *p : world->raws.plants.all)
         {
             if (p && p->flags.is_set(plant_raw_flags::DRINK))
             {
-                drink_mats.insert(p->material_defs.idx[plant_material_def::basic_mat]);
+                drink_mats.insert({ p->material_defs.type[plant_material_def::basic_mat],
+                                    p->material_defs.idx[plant_material_def::basic_mat] });
             }
         }
         auto count_drink = [&](df::items_other_id oidx) -> int32_t
@@ -88,7 +92,7 @@ void Stocks::update(color_ostream & out)
             int32_t free_count = 0;
             for (auto *i : world->items.other[oidx])
             {
-                if (i && i->getMaterial() == 0 && drink_mats.count(i->getMaterialIndex()) && is_item_free(i))
+                if (i && drink_mats.count({ i->getMaterial(), i->getMaterialIndex() }) && is_item_free(i))
                 {
                     free_count++;
                 }
