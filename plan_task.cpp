@@ -323,9 +323,10 @@ void Plan::assign_dig_jobs(color_ostream & out)
         }
         for (room *r : chain)
         {
+            // min.z - 1: a tree base sits one level below the room.
             bool in_rect = job->pos.x >= r->min.x && job->pos.x <= r->max.x &&
                            job->pos.y >= r->min.y && job->pos.y <= r->max.y &&
-                           job->pos.z >= r->min.z && job->pos.z <= r->max.z + 1;
+                           job->pos.z >= r->min.z - 1 && job->pos.z <= r->max.z + 1;
             // Layout tiles may sit one step outside min..max (e.g.
             // a door at max.x+1); room::dig() designates those too.
             bool in_layout = false;
@@ -550,7 +551,10 @@ bool Plan::has_undesignated_wall(room *r) const
                     continue;
                 }
                 df::tiletype *tt = Maps::getTileType(t);
-                if (!tt || ENUM_ATTR(tiletype, shape, *tt) != tiletype_shape::WALL)
+                // Tree tiles block the room until the tree falls;
+                // dig_tile() redirects a trunk to its base.
+                if (!tt || (ENUM_ATTR(tiletype, shape, *tt) != tiletype_shape::WALL &&
+                            ENUM_ATTR(tiletype, material, *tt) != tiletype_material::TREE))
                 {
                     continue;
                 }

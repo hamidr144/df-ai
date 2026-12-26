@@ -6,6 +6,8 @@
 
 #include "df/global_objects.h"
 #include "df/plant.h"
+#include "df/plant_tree_info.h"
+#include "df/plant_tree_tile.h"
 #include "df/tile_designation.h"
 #include "df/world.h"
 
@@ -30,6 +32,27 @@ bool tree_revealed(df::plant *tree)
     df::tile_designation *des = Maps::getTileDesignation(pos);
     return des && !des->bits.hidden;
 }
+
+// Saplings have no trunk tile yet: marking one sets a dig designation
+// on a sapling tile, which DF turns into a Dig job no dwarf can ever
+// complete (thousands of dead jobs flooding the queue). Only mark
+// trees that actually have a trunk in their ground layer.
+bool tree_has_trunk(df::plant *tree)
+{
+    if (!tree || !tree->tree_info || !tree->tree_info->body || !tree->tree_info->body[0] ||
+        tree->tree_info->dim_x <= 0 || tree->tree_info->dim_y <= 0)
+    {
+        return false;
+    }
+    for (int i = 0; i < tree->tree_info->dim_x * tree->tree_info->dim_y; i++)
+    {
+        if (tree->tree_info->body[0][i].bits.trunk)
+        {
+            return true;
+        }
+    }
+    return false;
+}
 } // namespace
 
 void Stocks::designate_trees(color_ostream & out)
@@ -51,7 +74,7 @@ void Stocks::designate_trees(color_ostream & out)
         {
             return;
         }
-        if (tree_revealed(tree) && !Designations::isPlantMarked(tree) &&
+        if (tree_revealed(tree) && tree_has_trunk(tree) && !Designations::isPlantMarked(tree) &&
             Designations::markPlant(tree))
         {
             designated++;
@@ -66,7 +89,7 @@ void Stocks::designate_trees(color_ostream & out)
         {
             return;
         }
-        if (tree_revealed(tree) && !Designations::isPlantMarked(tree) &&
+        if (tree_revealed(tree) && tree_has_trunk(tree) && !Designations::isPlantMarked(tree) &&
             Designations::markPlant(tree))
         {
             designated++;

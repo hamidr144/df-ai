@@ -148,7 +148,10 @@ void room::dig(bool plan, bool channel)
                         continue;
                     }
                     df::tile_dig_designation dm = channel ? tile_dig_designation::Channel : dig_mode(t);
-                    if (((dm == tile_dig_designation::DownStair || dm == tile_dig_designation::Channel) && ENUM_ATTR(tiletype, shape, *tt) != tiletype_shape::STAIR_DOWN && ENUM_ATTR(tiletype_shape, basic_shape, ENUM_ATTR(tiletype, shape, *tt)) != tiletype_shape_basic::Open) || ENUM_ATTR(tiletype, shape, *tt) == tiletype_shape::WALL)
+                    // Tree tiles (trunk/roots) block the room until the
+                    // tree falls; dig_tile() redirects a trunk to its
+                    // base for digging.
+                    if (((dm == tile_dig_designation::DownStair || dm == tile_dig_designation::Channel) && ENUM_ATTR(tiletype, shape, *tt) != tiletype_shape::STAIR_DOWN && ENUM_ATTR(tiletype_shape, basic_shape, ENUM_ATTR(tiletype, shape, *tt)) != tiletype_shape_basic::Open) || ENUM_ATTR(tiletype, shape, *tt) == tiletype_shape::WALL || ENUM_ATTR(tiletype, material, *tt) == tiletype_material::TREE)
                     {
                         AI::dig_tile(t, dm);
                         if (plan)
@@ -265,6 +268,11 @@ bool room::is_dug(std::ostream & reason, df::tiletype_shape_basic want) const
             return false;
         }
         auto tt = *tt_ptr;
+        if (ENUM_ATTR(tiletype, material, tt) == tiletype_material::TREE)
+        {
+            reason << "tree tile at (" << f->pos.x << ", " << f->pos.y << ", " << f->pos.z << ") is " << enum_item_key(tt);
+            return false;
+        }
         auto sb = ENUM_ATTR(tiletype_shape, basic_shape, ENUM_ATTR(tiletype, shape, tt));
         switch (sb)
         {
@@ -305,6 +313,11 @@ bool room::is_dug(std::ostream & reason, df::tiletype_shape_basic want) const
                     return false;
                 }
                 auto tt = *tt_ptr;
+                if (ENUM_ATTR(tiletype, material, tt) == tiletype_material::TREE)
+                {
+                    reason << "tree tile at (" << (x - min.x) << ", " << (y - min.y) << ", " << (z - min.z) << ") is " << enum_item_key(tt);
+                    return false;
+                }
                 df::tiletype_shape s = ENUM_ATTR(tiletype, shape, tt);
                 if (s == tiletype_shape::WALL)
                 {
