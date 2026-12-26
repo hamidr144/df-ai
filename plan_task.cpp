@@ -238,6 +238,34 @@ bool Plan::dig_next_room(color_ostream & out)
         ai.debug(out, "digging room: " + AI::describe_room(r));
         return true;
     }
+    // Fallback: a corridor with no descendant room is never selected
+    // by the loop above (corridors are only dug as part of a chain),
+    // so dig any remaining plan-status corridor directly, designating
+    // its access chain first.
+    for (room *r : dig_order)
+    {
+        if (r == fort_entrance || r->outdoor || r->type != room_type::corridor ||
+            r->status != room_status::plan || r->queue_dig)
+        {
+            continue;
+        }
+        std::vector<room *> chain;
+        std::set<room *> seen;
+        collect_access_chain(r, chain, seen);
+        for (room *c : chain)
+        {
+            if (c->status != room_status::plan || c->queue_dig)
+            {
+                continue;
+            }
+            c->queue_dig = true;
+            c->status = room_status::dig;
+            c->dig();
+        }
+        selected_room = r;
+        ai.debug(out, "digging room: " + AI::describe_room(r));
+        return true;
+    }
     return false;
 }
 
@@ -381,7 +409,17 @@ void Plan::progress_construction(color_ostream & out)
     for (auto it = queued_furniture.begin(); it != queued_furniture.end();)
     {
         df::building *bld = df::building::find((*it)->bld_id);
-        if (bld && bld->getBuildStage() == bld->getMaxBuildStage())
+        if (!bld)
+        {
+            // The queued building vanished (e.g. its construction was
+            // cancelled and DF removed it). Forget the stale id so
+            // furnish_room() re-queues the furniture instead of
+            // leaving the slot permanently unbuilt.
+            ai.debug(out, "queued furniture building vanished: " + AI::describe_furniture(*it));
+            (*it)->bld_id = -1;
+            it = queued_furniture.erase(it);
+        }
+        else if (bld->getBuildStage() == bld->getMaxBuildStage())
         {
             it = queued_furniture.erase(it);
         }
@@ -394,6 +432,12 @@ void Plan::progress_construction(color_ostream & out)
     // 2. Queue primary buildings for dug rooms that have none yet.
     for (room *r : rooms_and_corridors)
     {
+        // A finished room whose furniture building vanished must be
+        // re-furnished; demote it so the dug-room path below retries.
+        if (r->status == room_status::finished && !furniture_complete(r))
+        {
+            r->status = room_status::dug;
+        }
         if (r->status != room_status::dug || r == fort_entrance || r->outdoor ||
             r->type == room_type::corridor || queued_construction.count(r))
         {
