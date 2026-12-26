@@ -310,6 +310,44 @@ bool PlanSetup::build_single(const blueprints_t & blueprints, const blueprint_pl
         }
     }
 
+    // 3b. Outdoor farm fallback, if still no farmplot: indoor farms
+    //     need SoilWall one level below a corridor, and soil strata
+    //     are rare enough that regions 49/50 placed none even with 8
+    //     corridors. Surface soil floors are common, so try the
+    //     generic01_outdoor_farm blueprints at random surface points
+    //     (can_add_room enforces the soil requirement). Still
+    //     best-effort: the layout is never rejected for lack of a farm.
+    if (!has_farmplot())
+    {
+        std::vector<const room_blueprint *> available;
+        find_available_blueprints_outdoor_farm(available, counts, instance_counts, blueprints, plan);
+        if (!available.empty())
+        {
+            size_t failures = 0;
+            while (!has_farmplot() && failures < plan.max_failures)
+            {
+                int16_t x = std::uniform_int_distribution<int16_t>(2, world->map.x_count - 3)(ai.rng);
+                int16_t y = std::uniform_int_distribution<int16_t>(2, world->map.y_count - 3)(ai.rng);
+                std::shuffle(available.begin(), available.end(), ai.rng);
+                for (auto *rb : available)
+                {
+                    if (try_add_room_outdoor_shared(*rb, counts, instance_counts, plan, x, y))
+                    {
+                        break;
+                    }
+                    if (++failures >= plan.max_failures)
+                    {
+                        break;
+                    }
+                }
+            }
+            if (!has_farmplot())
+            {
+                DFAI_DEBUG(blueprint, 1, "No outdoor farmplot could be placed either; continuing without a farm.");
+            }
+        }
+    }
+
     // 4. Bedrooms, best-effort: without a bedroom room the layout has no
     //    bed furniture, so beds are built as free items but never placed.
     //    Place a bedroom cluster (generic01_bedrooms / generic01_dormitory)

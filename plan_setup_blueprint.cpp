@@ -317,6 +317,22 @@ void PlanSetup::find_available_blueprints_farm(std::vector<const room_blueprint 
     });
 }
 
+void PlanSetup::find_available_blueprints_outdoor_farm(std::vector<const room_blueprint *> & available_blueprints, const std::map<std::string, size_t> & counts, const std::map<std::string, std::map<std::string, size_t>> & instance_counts, const blueprints_t & blueprints, const blueprint_plan_template & plan)
+{
+    find_available_blueprints(available_blueprints, counts, instance_counts, blueprints, plan, plan.outdoor, [](const room_blueprint & rb) -> bool
+    {
+        for (auto r : rb.rooms)
+        {
+            if (r && r->type == room_type::farmplot && r->outdoor)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    });
+}
+
 void PlanSetup::find_available_blueprints_corridor(std::vector<const room_blueprint *> & available_blueprints, const std::map<std::string, size_t> & counts, const std::map<std::string, std::map<std::string, size_t>> & instance_counts, const blueprints_t & blueprints, const blueprint_plan_template & plan)
 {
     std::set<std::string> available_tags;
