@@ -21,7 +21,8 @@ AI::AI() :
     rng{ 0 },
     pop{ *this },
     plan{ *this },
-    stocks{ *this }
+    stocks{ *this },
+    camera{ *this }
 {
 }
 
@@ -124,6 +125,7 @@ void AI::update(color_ostream & out)
     pop.update(out);
     stocks.update(out);
     plan.update(out);
+    camera.update(out);
 }
 
 std::string AI::describe_room(room *r, bool)
@@ -379,7 +381,7 @@ std::string AI::status()
 {
     std::ostringstream str;
     str << dfai_status_summary(*this) << ", " << plan.status()
-        << ", " << stocks.status();
+        << ", " << stocks.status() << ", " << camera.status();
     return str.str();
 }
 

@@ -21,7 +21,7 @@ Config::Config() :
     no_quit(true),
     embark_options(),
     world_size(1),
-    camera(true),
+    camera(false),
     fps_meter(true),
     manage_labors("autolabor"),
     manage_nobles(true),

@@ -34,6 +34,8 @@ SET(PROJECT_SRCS
     df-ai.cpp
     ai.cpp
     ai.h
+    camera.cpp
+    camera.h
     config.cpp
     config.h
     debug.h
@@ -49,6 +51,7 @@ SET(PROJECT_SRCS
     plan_setup_blueprint.cpp
     plan_persist.cpp
     plan_priorities.h
+    pause.cpp
     population.cpp
     population.h
     stocks.cpp

@@ -6,6 +6,8 @@
 #define NO_DFHACK_VERSION_MACROS
 #include "DFHackVersion.h"
 #include "df-ai-git-describe.h"
+#include "modules/World.h"
+
 #include "blueprint.h"
 #include "ai.h"
 #include "config.h"
@@ -45,6 +47,8 @@ DFhackCExport command_result plugin_init(color_ostream & out, std::vector<Plugin
         "ai reset\n"
         "  Deletes the saved plan for the current save (df-ai-plan.dat),\n"
         "  so the next enable places a fresh layout. Only while disabled.\n"
+        "ai unpause\n"
+        "  Clears pending announcements and unpauses. Only while enabled.\n"
     ));
 
     return CR_OK;
@@ -207,6 +211,18 @@ command_result ai_command(color_ostream & out, std::vector<std::string> & args)
         return Plan::unpersist(out) == CR_OK ? CR_OK : CR_FAILURE;
     }
 
+    if (args.size() == 1 && args[0] == "unpause")
+    {
+        if (!dwarfAI)
+        {
+            out << "df-ai is disabled" << std::endl;
+            return CR_FAILURE;
+        }
+        dwarfAI->unpause();
+        out << "df-ai: unpaused, paused=" << (World::ReadPauseState() ? "yes" : "no") << std::endl;
+        return CR_OK;
+    }
+
     if (args.empty())
     {
         out << "df-ai is " << (enabled ? "enabled" : "disabled") << std::endl;
@@ -247,6 +263,14 @@ DFhackCExport command_result plugin_onstatechange(color_ostream & out, state_cha
         enabled = false;
         dwarfAI.reset();
     }
+    // Auto-unpause only when pauses are disallowed; the default
+    // allow_pause=true leaves pausing (and the operator path)
+    // untouched. SC_PAUSED is not an unload event, so dwarfAI is
+    // still the instance that was enabled when this fires.
+    if (event == SC_PAUSED && dwarfAI && !config.allow_pause)
+    {
+        dwarfAI->unpause();
+    }
 
     return CR_OK;
 }
@@ -254,8 +278,9 @@ DFhackCExport command_result plugin_onstatechange(color_ostream & out, state_cha
 DFhackCExport command_result plugin_onupdate(color_ostream & out)
 {
     // One throttled pass (Plan::update enforces the 120-tick interval);
-    // refreshes citizens and drives the single-room designation.
-    // No synthetic input, pause/camera or dfplex use.
+    // refreshes citizens, drives the single-room designation and, when
+    // config.camera is on, centres the view on the follow target.
+    // No synthetic input.
     if (enabled && dwarfAI)
     {
         try

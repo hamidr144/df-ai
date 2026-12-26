@@ -24,6 +24,7 @@ namespace df
 #include "population.h"
 #include "plan.h"
 #include "stocks.h"
+#include "camera.h"
 
 std::string html_escape(const std::string & str);
 inline std::string maybe_escape(const std::string & str, bool html)
@@ -44,6 +45,7 @@ public:
     Population pop;
     Plan plan;
     Stocks stocks;
+    Camera camera;
 
     AI();
     ~AI();
@@ -59,9 +61,14 @@ public:
     // Saves the plan to the current save folder; called on disable,
     // shutdown and map unload before the AI object is dropped.
     command_result persist(color_ostream & out);
-    // One plugin_onupdate pass: refresh the citizen list and drive the
-    // single-room plan. No synthetic input, pause/camera or dfplex use.
+    // One plugin_onupdate pass: refresh the citizen list, drive the
+    // single-room plan and centre the camera on the follow target.
+    // No synthetic input.
     void update(color_ostream & out);
+
+    // Clears pending announcements and unpauses via direct state
+    // only (World::SetPauseState). Safe with no map/world loaded.
+    void unpause();
 
     static std::string describe_room(room *r, bool html = false);
     static std::string describe_furniture(furniture *f, bool html = false);

@@ -1,34 +1,27 @@
 #pragma once
 
-#include "event_manager.h"
+#include "dfhack_shared.h"
+
+#include <string>
 
 class AI;
 
+// State-only camera follow. Centres the dwarfmode view on the unit or
+// item named by plotinfo->follow_unit / plotinfo->follow_item, using
+// direct DFHack state APIs only. No synthetic input, no viewscreen
+// driving, and no target selection: a follow target is set by the
+// player or another DFHack tool, never chosen here.
 class Camera
 {
-    AI & ai;
-    OnupdateCallback *ontick_handle;
-    OnupdateCallback *onupdate_handle;
-    OnstatechangeCallback *onstatechange_handle;
-    friend class AI;
+    // plugin_onupdate passes seen while the camera is enabled.
+    // update() acts only every 100th pass so it does not fight the
+    // user scrolling the view.
+    int32_t update_counter;
 
 public:
     Camera(AI & ai);
-    ~Camera();
+    ~Camera() = default;
 
-    command_result startup(color_ostream & out);
-    command_result onupdate_register(color_ostream & out);
-    command_result onupdate_unregister(color_ostream & out);
-
-    void check_record_status();
-    void update_tick(color_ostream & out);
     void update(color_ostream & out);
     std::string status();
-
-    int32_t following;
-    std::vector<int32_t> following_prev;
-    int32_t follow_unit;
-    int32_t follow_item;
-    bool follow_stop;
-    bool movie_started_in_lockstep;
 };
