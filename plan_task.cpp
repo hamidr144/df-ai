@@ -130,7 +130,7 @@ void Plan::update(color_ostream & out)
     }
     if (all_dug)
     {
-        selected_room->status = room_status::dug;
+        mark_chain_dug(chain);
         if (!single_room_done)
         {
             single_room_done = true;
@@ -212,7 +212,7 @@ bool Plan::dig_next_room(color_ostream & out)
         }
         if (chain_dug)
         {
-            r->status = room_status::dug;
+            mark_chain_dug(chain);
             if (!single_room_done)
             {
                 single_room_done = true;
@@ -473,6 +473,17 @@ void Plan::collect_access_chain(room *r, std::vector<room *> & chain, std::set<r
     for (room *ap : r->accesspath)
     {
         collect_access_chain(ap, chain, seen);
+    }
+}
+
+void Plan::mark_chain_dug(const std::vector<room *> & chain) const
+{
+    for (room *r : chain)
+    {
+        if (r->status == room_status::dig)
+        {
+            r->status = room_status::dug;
+        }
     }
 }
 

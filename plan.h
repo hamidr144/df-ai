@@ -113,6 +113,12 @@ private:
 
     static int64_t absolute_tick(int32_t year, int32_t yeartick);
     void collect_access_chain(room *r, std::vector<room *> & chain, std::set<room *> & seen) const;
+    // Promote every chain room still marked `dig` to `dug`. Callers
+    // have already verified is_dug() for the whole chain; only
+    // selected_room used to be promoted, leaving chain-only rooms
+    // (bedrooms, corridors) stuck at `dig` so they were never
+    // furnished or counted.
+    void mark_chain_dug(const std::vector<room *> & chain) const;
     bool validate_room(color_ostream & out, room *r);
     bool has_undesignated_wall(room *r) const;
     bool select_and_dig(color_ostream & out);
