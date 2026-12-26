@@ -190,11 +190,14 @@ bool Plan::dig_next_room(color_ostream & out)
         }
         if (!validate_room(out, r))
         {
-            // An invalid room blocks this layout; do not dig it and
-            // do not fall through to a later room silently.
-            layout_rejected = true;
-            ai.debug(out, "blocked: " + blocked_reason);
-            return false;
+            // Skip only this room (dig_next already advanced past it)
+            // and continue with the next candidate. A single wet or
+            // otherwise unusable room must not reject the whole
+            // layout: water can flow into a tile after placement
+            // (region52: a bedroom tile at z=155 had flow_size > 0 at
+            // tick 49k and the fort stopped entirely).
+            ai.debug(out, "skipping invalid room " + AI::describe_room(r) + ": " + blocked_reason);
+            continue;
         }
         selected_room = r;
         std::vector<room *> chain;
