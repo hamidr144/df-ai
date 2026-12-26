@@ -16,6 +16,8 @@
 - The AI tries to make sure there are bones available.
 - Wooden crossbows no longer have a requirement of enough pickaxes and hatchets like melee weapons do.
 - Written-on quires are no longer counted as quires for stockkeeping.
+- `ai unpause` clears pending announcements and unpauses through DFHack state APIs, without feeding keys. It reports failure when a UI screen still holds the pause.
+- The camera defaults to false now. When enabled, it centres the dwarfmode view on `plotinfo->follow_unit` / `follow_item` and clears stale, removed, killed, or invalid-position targets instead of centring on them.
 
 ## Floor Plan
 
