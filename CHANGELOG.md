@@ -18,6 +18,9 @@
 - Written-on quires are no longer counted as quires for stockkeeping.
 - `ai unpause` clears pending announcements and unpauses through DFHack state APIs, without feeding keys. It reports failure when a UI screen still holds the pause.
 - The camera defaults to false now. When enabled, it centres the dwarfmode view on `plotinfo->follow_unit` / `follow_item` and clears stale, removed, killed, or invalid-position targets instead of centring on them.
+- Military management now uses DFHack state APIs when `military` is true (default false). The first squad is created with `Military::makeSquad` and filled with `Military::addToSquad`, leaving position 0 for the game; a dug, fully built barracks is assigned with `Military::updateRoomAssignments` when one is ready, without blocking squad creation. Kill-list orders are edited in `squad_order_kill_listst` state directly, with no military-layer screens or key feeds.
+- Enemy tagging now gives all-squad orders to megabeasts, semi-megabeasts, forgotten beasts, titans, demons and night creatures, and first-eligible-squad orders to undead, active invaders, marauders, underworld creatures, uninvited visitors and roaming wilderness creatures attacking a citizen. Orders are cancelled for hunting targets and units no longer active on the map.
+- Drafted soldiers now have MINE, CUTWOOD and HUNT cleared and are exempt from the usual MINE/CUTWOOD re-granting. Weapon confiscation for labour needs, dismissing soldiers for noble duties, resident mercenary drafting, and min/max military percentages are no longer part of military management.
 
 ## Floor Plan
 

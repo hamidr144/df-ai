@@ -16,6 +16,14 @@ Does not handle already started forts, but can resume from df-ai saves and handl
 
 `camera` defaults to false in `dfhack-config/df-ai.json`. When it is true, df-ai centres the dwarfmode view on `plotinfo->follow_unit` / `follow_item` with `Gui::setViewCoords`, throttled. It follows the target set by the player or another DFHack tool and does not choose follow targets itself. Stale, removed, killed, or invalid-position targets are cleared instead of being centred on. When `camera` is false, the camera code is inert and `ai` status reports `camera disabled`. When it is true, `ai` status includes the view coordinates and the follow target.
 
+## Military
+
+`military` defaults to false in `dfhack-config/df-ai.json`. When it is true, df-ai creates the first squad with `Military::makeSquad` when none exists and tops up the first existing squad otherwise, filling free positions with `Military::addToSquad`. Position 0, the commander slot, is left for the game. Eligible dwarves are adult, alive and sane citizens who are not already in a squad, hold no noble position, and do not have HUNT enabled. A dug, fully built barracks is assigned with `Military::updateRoomAssignments` when one is ready; squad creation and filling do not wait for a barracks. Kill-list orders are added and cancelled by editing `squad_order_kill_listst` state directly, so no military-layer screens or key feeds are used.
+
+Enemy tagging inspects active, alive, non-own-civ units at a valid, non-hidden position that are not in a container. Megabeasts, semi-megabeasts, forgotten beasts, titans, demons and night creatures get orders from all squads. Undead, active invaders, marauders, underworld creatures, uninvited visitors, and roaming wilderness creatures attacking a citizen get an order from the first fortress squad with an occupied position that is not already targeting the unit. Orders are cancelled for hunting targets and for units no longer active on the map.
+
+Drafted dwarves have MINE, CUTWOOD and HUNT cleared, and squad members are exempt from the usual MINE/CUTWOOD re-granting for citizens. df-ai no longer confiscates weapons for labour needs, dismisses soldiers for noble duties, drafts resident mercenaries, or enforces min/max military percentages.
+
 [![xkcd 1223](https://imgs.xkcd.com/comics/dwarf_fortress.png "I may be the kind of person who wastes a year implementing a Turing-complete computer in Dwarf Fortress, but that makes you the kind of person who wastes ten more getting that computer to run Minecraft.")](https://xkcd.com/1223/)
 
 See the [df-ai wiki](https://github.com/BenLubar/df-ai/wiki) for more information.
