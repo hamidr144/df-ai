@@ -598,6 +598,21 @@ bool PlanSetup::can_add_room(const room_blueprint & rb, df::coord pos)
                     }
                 }
             }
+            // Farmplots only construct on soil: on region48 a farm
+            // placed on StoneFloor at z=155 left its ConstructBuilding
+            // job unclaimed for 50k+ ticks while the room stayed dug.
+            // Require soil on every farmplot tile at the room's z.
+            for (df::coord t = min; t.x <= max.x; t.x++)
+            {
+                for (t.y = min.y; t.y <= max.y; t.y++)
+                {
+                    if (ENUM_ATTR(tiletype, material, *Maps::getTileType(t)) != tiletype_material::SOIL)
+                    {
+                        DFAI_DEBUG(blueprint, 4, "Error placing " << DBG_ROOM(rb) << " at " << DBG_COORD(pos) << ": " << DBG_COORD(t) << " is not soil");
+                        return false;
+                    }
+                }
+            }
         }
     }
 
