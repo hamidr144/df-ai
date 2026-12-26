@@ -38,6 +38,7 @@ struct Config
     std::array<int32_t, embark_options_count> embark_options;
     int32_t world_size;
     bool camera;
+    bool military;
     bool fps_meter;
     std::string manage_labors;
     bool manage_nobles;

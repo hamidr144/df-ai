@@ -17,7 +17,9 @@
 
 namespace df
 {
+    struct activity_event_conflictst;
     struct job;
+    struct squad;
     struct unit;
 }
 
@@ -35,7 +37,7 @@ void ai_version(std::ostream & out, bool html = false);
 
 // Read-only status helper: citizen count from
 // Population and year/tick from the DF globals. Issues no orders, input,
-// dfplex traffic or persistence.
+// external traffic or persistence.
 std::string dfai_status_summary(const AI & ai);
 
 class AI
@@ -54,6 +56,16 @@ public:
     static std::string timestamp();
 
     static std::string describe_name(const df::language_name & name, bool in_english = false, bool only_last_part = false);
+    static std::string describe_unit(df::unit *u, bool html = false);
+
+    // Military tagging (military.cpp): read-only state queries plus
+    // kill-list order edits via Population. tag_enemies returns
+    // false immediately unless config.military is set and a map and
+    // world are loaded.
+    bool tag_enemies(color_ostream & out);
+    df::unit *is_attacking_citizen(df::unit *u);
+    df::unit *is_hunting_target(df::unit *u);
+    bool is_in_conflict(df::unit *u, std::function<bool(df::activity_event_conflictst *)> filter);
 
     void debug(color_ostream & out, const std::string & str);
 
@@ -62,8 +74,8 @@ public:
     // shutdown and map unload before the AI object is dropped.
     command_result persist(color_ostream & out);
     // One plugin_onupdate pass: refresh the citizen list, drive the
-    // single-room plan and centre the camera on the follow target.
-    // No synthetic input.
+    // single-room plan, update military squads when enabled, and
+    // centre the camera on the follow target. No synthetic input.
     void update(color_ostream & out);
 
     // Clears pending announcements and unpauses via direct state

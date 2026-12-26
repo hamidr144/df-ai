@@ -51,9 +51,11 @@ SET(PROJECT_SRCS
     plan_setup_blueprint.cpp
     plan_persist.cpp
     plan_priorities.h
+    military.cpp
     pause.cpp
     population.cpp
     population.h
+    population_military.cpp
     stocks.cpp
     stocks.h
     stocks_update.cpp

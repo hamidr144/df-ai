@@ -124,18 +124,28 @@ void Population::update(color_ostream &)
             u->status.labors[labor] = false;
         }
         // Exclusive equipment labours: miners dig, the rest cut
-        // wood, never both on the same dwarf.
-        if (citizen_index < kMinerCount)
+        // wood, never both on the same dwarf. Squad members are
+        // exempt: re-granting MINE/CUTWOOD here would pull them
+        // back onto dig/woodcutting postings, and counting them
+        // would shift which non-squad citizens become miners.
+        if (u->military.squad_id != -1)
+        {
+            u->status.labors[unit_labor::MINE] = false;
+            u->status.labors[unit_labor::CUTWOOD] = false;
+            u->status.labors[unit_labor::HUNT] = false;
+        }
+        else if (citizen_index < kMinerCount)
         {
             u->status.labors[unit_labor::MINE] = true;
             u->status.labors[unit_labor::CUTWOOD] = false;
+            citizen_index++;
         }
         else
         {
             u->status.labors[unit_labor::MINE] = false;
             u->status.labors[unit_labor::CUTWOOD] = true;
+            citizen_index++;
         }
-        citizen_index++;
     }
 }
 

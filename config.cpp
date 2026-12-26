@@ -22,6 +22,7 @@ Config::Config() :
     embark_options(),
     world_size(1),
     camera(false),
+    military(false),
     fps_meter(true),
     manage_labors("autolabor"),
     manage_nobles(true),
@@ -102,6 +103,10 @@ void Config::load(color_ostream & out)
             if (v.isMember("camera"))
             {
                 camera = v["camera"].asBool();
+            }
+            if (v.isMember("military"))
+            {
+                military = v["military"].asBool();
             }
             if (v.isMember("fps_meter"))
             {
@@ -205,6 +210,7 @@ void Config::save(color_ostream & out)
 
     setComment(v["world_size"], Json::Int(world_size), "// 0: pocket, 1: smaller, 2: small, 3: medium, 4: large");
     setComment(v["camera"], camera, "// true or false: centre the view on plotinfo->follow_unit / follow_item (set by the player or other tools)? df-ai does not choose follow targets itself.");
+    setComment(v["military"], military, "// true or false: should the AI create and fill military squads, assign ready barracks, and issue/cancel kill-list orders from game state (no military-layer screens)?");
     setComment(v["fps_meter"], fps_meter, "// true or false: should the AI hide the FPS meter when in a menu? (the FPS meter is always hidden in lockstep mode)");
     setComment(v["manage_labors"], manage_labors, "// the name of a DFHack plugin that manages labors, in quotes, or \"\" for no automated labor management. \"autolabor\" and \"labormanger\" are specifically supported.");
     setComment(v["manage_nobles"], manage_nobles, "// true or false: should the AI assign administrators in the fortress?");
@@ -229,7 +235,7 @@ DFAI_DEBUG_CATEGORIES
 // Status-only helpers.
 // They are read-only probes: opening an ifstream never creates the file,
 // so reporting presence cannot write unexpected state on a clean
-// profile. They issue no orders, synthetic input, dfplex traffic or
+// profile. They issue no orders, synthetic input, external traffic or
 // persistence, and they do not call load()/save().
 bool dfai_config_file_present()
 {

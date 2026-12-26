@@ -125,6 +125,7 @@ void AI::update(color_ostream & out)
     pop.update(out);
     stocks.update(out);
     plan.update(out);
+    pop.update_military(out);
     camera.update(out);
 }
 
@@ -418,7 +419,7 @@ BOOST_NOINLINE std::ostream & dfai_debug_log()
 // Citizen/tick status helper. Read-only:
 // map/world readiness comes from Core, the citizen count from the
 // Population set, and tick progress from the DF year/tick globals.
-// Issues no orders, synthetic input, dfplex traffic or persistence.
+// Issues no orders, synthetic input, external traffic or persistence.
 std::string dfai_status_summary(const AI & ai)
 {
     constexpr int32_t yearlen = 12 * 28 * 1200;

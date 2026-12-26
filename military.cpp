@@ -1,14 +1,20 @@
 #include "ai.h"
 #include "population.h"
 
+#include <algorithm>
+
 #include "df/activity_entry.h"
 #include "df/activity_event_conflictst.h"
+#include "df/conflict_sidest.h"
+#include "df/conflict_statest.h"
 #include "df/creature_raw.h"
+#include "df/global_objects.h"
 #include "df/historical_entity.h"
 #include "df/job.h"
+#include "df/plotinfost.h"
 #include "df/squad.h"
 #include "df/squad_order_kill_listst.h"
-//#include "df/plotinfo.h"
+#include "df/unit.h"
 #include "df/world.h"
 
 #include "modules/Maps.h"
@@ -17,12 +23,53 @@
 REQUIRE_GLOBAL(plotinfo);
 REQUIRE_GLOBAL(world);
 
+std::string AI::describe_unit(df::unit *u, bool html)
+{
+    // Unknown Unit
+    if (!u)
+    {
+        if (html)
+        {
+            return "<i>(unknown unit)</i>";
+        }
+        return "(unknown unit)";
+    }
+
+    // Name
+    std::string s = describe_name(u->name);
+    if (!s.empty())
+    {
+        s += ", ";
+    }
+
+    // Profession Name
+    s += Units::getProfessionName(u);
+    if (html)
+    {
+        s = html_escape(s);
+        if (u->hist_figure_id != -1)
+        {
+            s = stl_sprintf("<a href=\"fig-%d\">", u->hist_figure_id) + s + "</a>";
+        }
+    }
+    return s;
+}
+
 bool AI::tag_enemies(color_ostream & out)
 {
+    if (!config.military || !Core::getInstance().isMapLoaded() || !Core::getInstance().isWorldLoaded() || !world || !plotinfo || !plotinfo->main.fortress_entity)
+    {
+        return false;
+    }
+
     bool found = false;
     for (auto id : plotinfo->main.fortress_entity->squads)
     {
         auto squad = df::squad::find(id);
+        if (!squad)
+        {
+            continue;
+        }
         for (auto order : squad->orders)
         {
             if (auto kill = virtual_cast<df::squad_order_kill_listst>(order))
@@ -113,21 +160,33 @@ df::unit *AI::is_attacking_citizen(df::unit *u)
 
     is_in_conflict(u, [u, &citizen](df::activity_event_conflictst *conflict) -> bool
     {
-        auto unit_side = std::find_if(conflict->sides.begin(), conflict->sides.end(), [u](const df::activity_event_conflictst::T_sides * side) -> bool
+        df::conflict_sidest *unit_side = nullptr;
+        for (auto side : conflict->sides)
         {
-            return std::find(side->unit_ids.begin(), side->unit_ids.end(), u->id) != side->unit_ids.end();
-        });
-        if (unit_side == conflict->sides.end())
+            if (side && std::find(side->unit_ids.begin(), side->unit_ids.end(), u->id) != side->unit_ids.end())
+            {
+                unit_side = side;
+                break;
+            }
+        }
+        if (!unit_side)
         {
             // Not in their own fight?
             return false;
         }
 
-        for (auto enemy_side : (*unit_side)->enemies)
+        for (auto enemy_state : unit_side->enemies)
         {
-            if (enemy_side->conflict_level >= conflict_level::Lethal)
+            if (!enemy_state || enemy_state->conflict_level < conflict_level::Lethal)
             {
-                auto side = conflict->sides.at(enemy_side->id);
+                continue;
+            }
+            for (auto side : conflict->sides)
+            {
+                if (!side || side->id != enemy_state->id)
+                {
+                    continue;
+                }
                 for (auto enemy_id : side->unit_ids)
                 {
                     if (auto enemy = df::unit::find(enemy_id))
