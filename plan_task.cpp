@@ -150,15 +150,23 @@ void Plan::update(color_ostream & out)
         // cycle through desire jobs; force one assignment per
         // update (throttled by kUpdateIntervalTicks).
         assign_dig_jobs(out);
-        // Designations can be cancelled (damp stone, cave-in). Only
-        // restore a cancelled designation on a tile that is still a
-        // wall; never re-designate a tile that is already dug or
-        // still designated.
+        // Designations can be cancelled (damp stone, cave-in), and
+        // a designation DF checked before the access chain opened
+        // may never generate a job: DF only re-evaluates a block
+        // when dsgn_check_cooldown expires, which nothing resets
+        // for an already-designated tile (region56: a staircase
+        // sat designated with 9 designations and no Dig jobs for
+        // 40k+ ticks). Re-running room::dig() every update is
+        // safe: it only touches wall/tree tiles, and AI::dig_tile
+        // returns early when a job already exists at the tile.
         for (room *r : chain)
         {
-            if (r->status == room_status::dig && has_undesignated_wall(r))
+            if (r->status == room_status::dig)
             {
-                ai.debug(out, "re-designating cancelled dig square in " + AI::describe_room(r));
+                if (has_undesignated_wall(r))
+                {
+                    ai.debug(out, "re-designating cancelled dig square in " + AI::describe_room(r));
+                }
                 r->dig();
             }
         }
@@ -505,7 +513,9 @@ void Plan::progress_construction(color_ostream & out)
         {
             continue;
         }
-        if (has_primary && r->bld_id == -1)
+        // Rebuild when never queued or when the building vanished
+        // (construct_room resets a stale bld_id itself).
+        if (has_primary && (r->bld_id == -1 || !df::building::find(r->bld_id)))
         {
             std::ostringstream reason;
             if (!construct_room(out, r, reason))

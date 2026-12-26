@@ -177,7 +177,17 @@ bool Plan::construct_room(color_ostream & out, room *r, std::ostream & reason)
     }
     if (r->bld_id >= 0)
     {
-        return true; // already queued/built; progress_construction verifies stage
+        if (df::building::find(r->bld_id))
+        {
+            return true; // already queued/built; progress_construction verifies stage
+        }
+        // The building vanished (e.g. its construction was cancelled
+        // and DF removed it). Forget the stale id so this room is
+        // rebuilt instead of staying `dug` forever (region56: three
+        // Kitchens and the Carpenters workshop disappeared after
+        // being built; only the Still survived).
+        ai.debug(out, "primary building vanished, rebuilding: " + AI::describe_room(r));
+        r->bld_id = -1;
     }
     std::ostringstream discard;
     if (!r->constructions_done(discard))

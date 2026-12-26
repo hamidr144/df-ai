@@ -71,11 +71,15 @@ void Stocks::designate_trees(color_ostream & out)
     }
     auto it = count_free.find(stock_item::wood);
     int32_t free_wood = it == count_free.end() ? 0 : it->second;
+    // Count pending FellTree jobs by direct enum comparison over
+    // the raw linked list. The previous ENUM_ATTR type/skill
+    // test did not count them in practice: on region56, 49 trees
+    // were marked while ~50 FellTree jobs sat unclaimed, starving
+    // digging (only 2 miners) for the whole season.
     int32_t pending_fell = 0;
-    for (auto *job : world->jobs.list)
+    for (auto *link = world->jobs.list.next; link; link = link->next)
     {
-        if (job && ENUM_ATTR(job_type, type, job->job_type) == job_type_class::Gathering &&
-            ENUM_ATTR(job_type, skill, job->job_type) == job_skill::WOODCUTTING)
+        if (link->item && link->item->job_type == job_type::FellTree)
         {
             pending_fell++;
         }
