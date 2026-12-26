@@ -12,13 +12,15 @@
 // The legacy ExclusiveCallback/dfplex viewscreen setup (and its Boost
 // coroutine dependency) is gone; Run() reports progress on the console
 // and returns instead of yielding. Only the start blueprint, as a
-// fallback one connected blueprint, and a best-effort merged
+// fallback one connected blueprint, a best-effort merged
 // corridor/farm attempt (corridors capped at 4, to expose exits
-// some farm blueprints need) are placed; the full fortress build,
-// outdoor zones, caverns, veins, aqueducts and priorities are
-// excluded. A failed corridor/farm attempt does not reject an
-// otherwise valid layout. Run() returns false
-// without touching the map when no valid layout can be selected.
+// some farm blueprints need) and a best-effort bedroom attempt
+// (cluster plus sub-bedrooms, corridors capped at 4) are placed;
+// the full fortress build, outdoor zones, caverns, veins, aqueducts
+// and priorities are excluded. A failed corridor/farm or bedroom
+// attempt does not reject an otherwise valid layout. Run() returns
+// false without touching the map when no valid layout can be
+// selected.
 class PlanSetup
 {
     AI & ai;
@@ -69,6 +71,13 @@ private:
     void find_available_blueprints_connect(std::vector<const room_blueprint *> & available_blueprints, const std::map<std::string, size_t> & counts, const std::map<std::string, std::map<std::string, size_t>> & instance_counts, const blueprints_t & blueprints, const blueprint_plan_template & plan);
     void find_available_blueprints_farm(std::vector<const room_blueprint *> & available_blueprints, const std::map<std::string, size_t> & counts, const std::map<std::string, std::map<std::string, size_t>> & instance_counts, const blueprints_t & blueprints, const blueprint_plan_template & plan);
     void find_available_blueprints_corridor(std::vector<const room_blueprint *> & available_blueprints, const std::map<std::string, size_t> & counts, const std::map<std::string, std::map<std::string, size_t>> & instance_counts, const blueprints_t & blueprints, const blueprint_plan_template & plan);
+    // Bedroom cluster blueprints (generic01_bedrooms / generic01_dormitory)
+    // reachable from a pending exit; their own exits then expose the
+    // individual bedroom sub-blueprints.
+    void find_available_blueprints_bedrooms(std::vector<const room_blueprint *> & available_blueprints, const std::map<std::string, size_t> & counts, const std::map<std::string, std::map<std::string, size_t>> & instance_counts, const blueprints_t & blueprints, const blueprint_plan_template & plan);
+    // Individual bedroom sub-blueprints (room_type::bedroom) reachable
+    // from a pending exit, e.g. a cluster corridor's exits.
+    void find_available_blueprints_bedroom(std::vector<const room_blueprint *> & available_blueprints, const std::map<std::string, size_t> & counts, const std::map<std::string, std::map<std::string, size_t>> & instance_counts, const blueprints_t & blueprints, const blueprint_plan_template & plan);
     bool can_add_room(const room_blueprint & rb, df::coord pos);
     bool try_add_room_start(const room_blueprint & rb, std::map<std::string, size_t> & counts, std::map<std::string, std::map<std::string, size_t>> & instance_counts, const blueprint_plan_template & plan);
     bool try_add_room_outdoor_shared(const room_blueprint & rb, std::map<std::string, size_t> & counts, std::map<std::string, std::map<std::string, size_t>> & instance_counts, const blueprint_plan_template & plan, int16_t x, int16_t y);

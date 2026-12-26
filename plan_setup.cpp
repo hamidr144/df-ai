@@ -306,6 +306,108 @@ bool PlanSetup::build_single(const blueprints_t & blueprints, const blueprint_pl
         }
     }
 
+    // 4. Bedrooms, best-effort: without a bedroom room the layout has no
+    //    bed furniture, so beds are built as free items but never placed.
+    //    Place a bedroom cluster (generic01_bedrooms / generic01_dormitory)
+    //    from a corridor exit, then fill its bedroom exits, trying a
+    //    corridor first each round to expose new exits (capped at 4,
+    //    as in the farmplot phase). Aim for at least 4 bedroom rooms
+    //    (the stock goal for beds); a failure here must not reject an
+    //    otherwise valid layout.
+    auto count_bedrooms = [&]() -> size_t
+    {
+        size_t n = 0;
+        for (auto *r : rooms)
+        {
+            if (r && r->type == room_type::bedroom)
+            {
+                n++;
+            }
+        }
+        return n;
+    };
+    if (count_bedrooms() < 4)
+    {
+        size_t bedrooms_added = 0;
+        size_t bedroom_failures = 0;
+        for (size_t round = 0; round < 20 && count_bedrooms() < 4 && bedroom_failures < plan.max_failures; round++)
+        {
+            bool progress = false;
+
+            if (bedrooms_added < 4)
+            {
+                std::vector<const room_blueprint *> available;
+                find_available_blueprints_corridor(available, counts, instance_counts, blueprints, plan);
+                if (!available.empty())
+                {
+                    std::shuffle(available.begin(), available.end(), ai.rng);
+                    for (auto *rb : available)
+                    {
+                        if (try_add_room_connect(*rb, counts, instance_counts, plan))
+                        {
+                            bedrooms_added++;
+                            progress = true;
+                            break;
+                        }
+                        if (++bedroom_failures >= plan.max_failures)
+                        {
+                            break;
+                        }
+                    }
+                }
+            }
+
+            std::vector<const room_blueprint *> available;
+            find_available_blueprints_bedrooms(available, counts, instance_counts, blueprints, plan);
+            if (!available.empty())
+            {
+                std::shuffle(available.begin(), available.end(), ai.rng);
+                for (auto *rb : available)
+                {
+                    if (try_add_room_connect(*rb, counts, instance_counts, plan))
+                    {
+                        progress = true;
+                        break;
+                    }
+                    if (++bedroom_failures >= plan.max_failures)
+                    {
+                        break;
+                    }
+                }
+            }
+
+            available.clear();
+            find_available_blueprints_bedroom(available, counts, instance_counts, blueprints, plan);
+            if (!available.empty())
+            {
+                std::shuffle(available.begin(), available.end(), ai.rng);
+                for (auto *rb : available)
+                {
+                    if (try_add_room_connect(*rb, counts, instance_counts, plan))
+                    {
+                        progress = true;
+                        break;
+                    }
+                    if (++bedroom_failures >= plan.max_failures)
+                    {
+                        break;
+                    }
+                }
+            }
+
+            if (!progress)
+            {
+                // No room was added: connectors and candidates are
+                // unchanged, so another round would repeat this one.
+                break;
+            }
+        }
+        if (count_bedrooms() == 0)
+        {
+            DFAI_DEBUG(blueprint, 1, "No bedroom could be placed; continuing without bedrooms.");
+        }
+    }
+
     DFAI_DEBUG(blueprint, 1, "Simplifying staircases...");
     handle_stairs_special();
     return !rooms.empty();
