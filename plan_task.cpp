@@ -188,18 +188,11 @@ bool Plan::dig_next_room(color_ostream & out)
         {
             continue;
         }
-        if (!validate_room(out, r))
-        {
-            // Skip only this room (dig_next already advanced past it)
-            // and continue with the next candidate. A single wet or
-            // otherwise unusable room must not reject the whole
-            // layout: water can flow into a tile after placement
-            // (region52: a bedroom tile at z=155 had flow_size > 0 at
-            // tick 49k and the fort stopped entirely).
-            ai.debug(out, "skipping invalid room " + AI::describe_room(r) + ": " + blocked_reason);
-            continue;
-        }
-        selected_room = r;
+        // A physically dug chain needs no validation: replicated
+        // dormitory rooms over one excavated bbox may carry flow on
+        // a tile, but promoting them is safe (region53: 36 copies
+        // were validate-skipped while one wall tile was flow-worn,
+        // then never revisited).
         std::vector<room *> chain;
         std::set<room *> seen;
         collect_access_chain(r, chain, seen);
@@ -228,6 +221,18 @@ bool Plan::dig_next_room(color_ostream & out)
             }
             return dig_next_room(out);
         }
+        if (!validate_room(out, r))
+        {
+            // Skip only this room (dig_next already advanced past it)
+            // and continue with the next candidate. A single wet or
+            // otherwise unusable room must not reject the whole
+            // layout: water can flow into a tile after placement
+            // (region52: a bedroom tile at z=155 had flow_size > 0 at
+            // tick 49k and the fort stopped entirely).
+            ai.debug(out, "skipping invalid room " + AI::describe_room(r) + ": " + blocked_reason);
+            continue;
+        }
+        selected_room = r;
         for (room *c : chain)
         {
             if (c->status != room_status::plan || c->queue_dig)
@@ -642,7 +647,10 @@ bool Plan::validate_room(color_ostream & out, room *r)
                     return false;
                 }
                 df::tile_designation *des = Maps::getTileDesignation(t);
-                if (des && des->bits.flow_size > 0)
+                // Flow on a wall tile is water seeping through a crack;
+                // the tile is still diggable. Only open (non-wall)
+                // tiles with flowing water block the room.
+                if (des && des->bits.flow_size > 0 && ENUM_ATTR(tiletype, shape, *Maps::getTileType(t)) != tiletype_shape::WALL)
                 {
                     blocked_reason = "selected room tile (" + std::to_string(t.x) + ", " + std::to_string(t.y) + ", " + std::to_string(t.z) + ") is flowing water";
                     return false;
