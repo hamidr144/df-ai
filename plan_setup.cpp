@@ -451,12 +451,13 @@ bool PlanSetup::build_single(const blueprints_t & blueprints, const blueprint_pl
     }
 
     // 5. Workshops, best-effort: a Still is required to brew drink
-    //    (farm crops alone only ever filled food stocks), and a
-    //    Carpenters workshop makes the barrels brewing needs. Place
-    //    each wanted type from a corridor exit, trying a corridor
-    //    first each round to expose new exits (capped at 4, as in the
-    //    farmplot and bedroom phases). Failure must not reject an
-    //    otherwise valid layout.
+    //    (farm crops alone only ever filled food stocks), a
+    //    Carpenters workshop makes the barrels brewing needs, and
+    //    a Kitchen prepares meals from raw food. Place each wanted
+    //    type from a corridor exit, trying a corridor first each
+    //    round to expose new exits (capped at 4, as in the farmplot
+    //    and bedroom phases). Failure must not reject an otherwise
+    //    valid layout.
     auto count_workshop = [&](df::workshop_type wtype) -> size_t
     {
         size_t n = 0;
@@ -469,7 +470,7 @@ bool PlanSetup::build_single(const blueprints_t & blueprints, const blueprint_pl
         }
         return n;
     };
-    for (df::workshop_type wtype : { workshop_type::Carpenters, workshop_type::Still })
+    for (df::workshop_type wtype : { workshop_type::Carpenters, workshop_type::Still, workshop_type::Kitchen })
     {
         if (count_workshop(wtype) > 0)
         {

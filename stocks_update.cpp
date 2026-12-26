@@ -7,6 +7,7 @@
 
 #include "df/global_objects.h"
 #include "df/item.h"
+#include "df/item_foodst.h"
 #include "df/plant_raw.h"
 #include "df/world.h"
 
@@ -21,10 +22,9 @@ struct CountSpec
 };
 
 // Keys counted from world->items.other buckets. food_storage uses
-// ANY_GOOD_FOOD (all food items), drink uses DRINK, meal uses the
-// same ANY_GOOD_FOOD bucket filtered by item_foodst in the legacy
-// helper; here meal counts the same bucket so it is an upper bound
-// (raw food + meals), reported as such in Stocks::status consumers.
+// ANY_GOOD_FOOD (all food items) and drink uses DRINK. meal is
+// counted separately below: only item_foodst (prepared meals),
+// not raw food, which the ANY_GOOD_FOOD bucket also holds.
 const CountSpec kCountSpecs[] = {
     { stock_item::bed, items_other_id::BED },
     { stock_item::chair, items_other_id::CHAIR },
@@ -41,7 +41,6 @@ const CountSpec kCountSpecs[] = {
     { stock_item::mechanism, items_other_id::TRAPPARTS },
     { stock_item::food_storage, items_other_id::ANY_GOOD_FOOD },
     { stock_item::drink, items_other_id::DRINK },
-    { stock_item::meal, items_other_id::ANY_GOOD_FOOD },
 };
 } // namespace
 
@@ -67,6 +66,26 @@ void Stocks::update(color_ostream & out)
         }
         count_free[spec.key] = free_count;
         count_total[spec.key] = total;
+    }
+    // Meals: prepared food only (item_foodst). Raw food (plants,
+    // meat, ...) stays in food_storage so cooking can consume it.
+    {
+        int32_t free_count = 0;
+        int32_t total = 0;
+        for (auto *i : world->items.other[items_other_id::ANY_GOOD_FOOD])
+        {
+            if (!virtual_cast<df::item_foodst>(i))
+            {
+                continue;
+            }
+            total++;
+            if (is_item_free(i))
+            {
+                free_count++;
+            }
+        }
+        count_free[stock_item::meal] = free_count;
+        count_total[stock_item::meal] = total;
     }
     // Drink-capable crops: count PLANT / PLANT_GROWTH items whose
     // material is that of a DRINK-flagged plant_raw. queue_need in

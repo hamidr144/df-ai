@@ -182,6 +182,46 @@ void Stocks::queue_basic_needs(color_ostream & out)
             }
         }
     }
+    // Meals: prepare easy meals (PrepareMeal, mat_type=2 = two
+    // ingredients per job) only once a Kitchen building exists.
+    // Gate on raw food so orders do not pile up while the farm is
+    // still producing; de-duplicated against existing orders.
+    if (ai.find_room(room_type::workshop, [](room *r) -> bool
+        {
+            if (r->workshop_type != workshop_type::Kitchen)
+            {
+                return false;
+            }
+            auto bld = r->dfbuilding();
+            return bld && bld->getBuildStage() == bld->getMaxBuildStage();
+        }))
+    {
+        int32_t want = num_needed(stock_item::meal);
+        auto have_it = count_free.find(stock_item::meal);
+        int32_t have = have_it == count_free.end() ? 0 : have_it->second;
+        auto food_it = count_free.find(stock_item::food_storage);
+        int32_t food = food_it == count_free.end() ? 0 : food_it->second;
+        // ANY_GOOD_FOOD includes the meals counted above; the
+        // remainder is raw, cookable food.
+        int32_t raw = food - have;
+        if (want > 0 && raw >= 2)
+        {
+            df::manager_order_template tmpl;
+            tmpl.job_type = job_type::PrepareMeal;
+            tmpl.item_type = item_type::NONE;
+            tmpl.item_subtype = -1;
+            tmpl.mat_type = 2; // easy meal: 2 ingredients per job
+            tmpl.mat_index = -1;
+            int32_t missing = want - have - count_manager_orders(out, tmpl);
+            // One job makes one meal; never queue more meals than
+            // the raw food on hand can supply.
+            missing = std::min(missing, raw / 2);
+            if (missing > 0)
+            {
+                add_manager_order(out, tmpl, missing);
+            }
+        }
+    }
     // Stone blocks: prefer stone, fall back to wood when no stone.
     {
         df::manager_order_template tmpl;
