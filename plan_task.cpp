@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <cstdlib>
-#include <fstream>
 
 #include "modules/Job.h"
 #include "modules/Maps.h"
@@ -365,17 +364,6 @@ void Plan::assign_dig_jobs(color_ostream & out)
             break;
         }
     }
-    // TEMP DIAGNOSTIC (remove before season run): log target selection
-    // to a file, since AI::debug only reaches the console.
-    {
-        std::ofstream diag("df-ai-diag.log", std::ios::out | std::ios::app);
-        diag << "assign_dig_jobs selected=" << (selected_room ? AI::describe_room(selected_room) : std::string("null"))
-             << " target=" << (target ? std::to_string(target->id) : std::string("none"))
-             << (target ? " type=" + std::string(enum_item_key(target->job_type)) +
-                              " pos=" + std::to_string(target->pos.x) + "," + std::to_string(target->pos.y) + "," + std::to_string(target->pos.z) +
-                              " posting=" + std::to_string(target->posting_index)
-                            : std::string("")) << std::endl;
-    }
     if (!target)
     {
         return;
@@ -404,17 +392,9 @@ void Plan::assign_dig_jobs(color_ostream & out)
     }
     if (!best)
     {
-        std::ofstream diag("df-ai-diag.log", std::ios::out | std::ios::app);
-        diag << "  no idle dwarf with target labor for job " << target->id << std::endl;
         return;
     }
-    bool added = Job::addWorker(target, best);
-    {
-        std::ofstream diag("df-ai-diag.log", std::ios::out | std::ios::app);
-        diag << "  addWorker job " << target->id << " unit " << best->id
-             << " result=" << added << std::endl;
-    }
-    if (added)
+    if (Job::addWorker(target, best))
     {
         ai.debug(out, "assigned dig job at (" + std::to_string(target->pos.x) + ", " +
                           std::to_string(target->pos.y) + ", " +

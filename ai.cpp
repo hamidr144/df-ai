@@ -193,8 +193,17 @@ void AI::dig_tile(df::coord t, df::tile_dig_designation dig)
     {
         return;
     }
-    if (dig != tile_dig_designation::No && des->bits.dig == tile_dig_designation::No && world)
+    if (dig != tile_dig_designation::No && world)
     {
+        // A job already exists for this tile: leave the designation
+        // and block cooldown alone. Re-writing the designation and
+        // resetting dsgn_check_cooldown makes DF cancel the live job
+        // and create a fresh one, so an assigned FellTree job never
+        // survives long enough to fell its tree (region43: the same
+        // two trunk postings churned through 79 job ids in ~10k
+        // ticks). This check must not be gated on des->bits.dig == No:
+        // DF keeps a FellTree designation in place while its job is
+        // pending, unlike Dig jobs.
         for (auto job : world->jobs.list)
         {
             if ((ENUM_ATTR(job_type, type, job->job_type) == job_type_class::Digging || ENUM_ATTR(job_type, type, job->job_type) == job_type_class::Gathering) && job->pos == t)
