@@ -213,6 +213,11 @@ bool Plan::dig_next_room(color_ostream & out)
         if (chain_dug)
         {
             mark_chain_dug(chain);
+            // r itself may still be `plan` (physically dug without ever
+            // being designated, e.g. replicated dormitory rooms over
+            // one excavated bbox); dig_next has already consumed it,
+            // so promote it here or it is never selected again.
+            r->status = room_status::dug;
             if (!single_room_done)
             {
                 single_room_done = true;
