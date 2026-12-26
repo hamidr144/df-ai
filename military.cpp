@@ -2,6 +2,7 @@
 #include "population.h"
 
 #include <algorithm>
+#include <vector>
 
 #include "df/activity_entry.h"
 #include "df/activity_event_conflictst.h"
@@ -63,6 +64,11 @@ bool AI::tag_enemies(color_ostream & out)
     }
 
     bool found = false;
+    // Snapshot stale kill-list targets before cancelling: cancelling
+    // erases from kill->units and can delete an order from
+    // squad->orders, so it must not run inside the read-only
+    // iteration below.
+    std::vector<int32_t> stale_ids;
     for (auto id : plotinfo->main.fortress_entity->squads)
     {
         auto squad = df::squad::find(id);
@@ -79,10 +85,20 @@ bool AI::tag_enemies(color_ostream & out)
                     auto unit = df::unit::find(unit_id);
                     if (unit && std::find(world->units.active.begin(), world->units.active.end(), unit) == world->units.active.end())
                     {
-                        found = pop.military_cancel_attack_order(out, unit, "unit no longer active on map") || found;
+                        if (std::find(stale_ids.begin(), stale_ids.end(), unit_id) == stale_ids.end())
+                        {
+                            stale_ids.push_back(unit_id);
+                        }
                     }
                 }
             }
+        }
+    }
+    for (auto unit_id : stale_ids)
+    {
+        if (auto unit = df::unit::find(unit_id))
+        {
+            found = pop.military_cancel_attack_order(out, unit, "unit no longer active on map") || found;
         }
     }
     for (auto it = world->units.active.rbegin(); it != world->units.active.rend(); it++)

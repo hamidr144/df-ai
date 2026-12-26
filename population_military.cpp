@@ -270,7 +270,9 @@ void Population::update_military(color_ostream & out)
     ++military_counter;
     if (military_counter > 1000000)
     {
-        military_counter = 0;
+        // Reset to 1, not 0, so this reset pass does not act
+        // again on the % 100 == 0 check below.
+        military_counter = 1;
     }
     if ((military_counter % 100) != 0)
     {
