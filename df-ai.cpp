@@ -218,9 +218,9 @@ command_result ai_command(color_ostream & out, std::vector<std::string> & args)
             out << "df-ai is disabled" << std::endl;
             return CR_FAILURE;
         }
-        dwarfAI->unpause();
-        out << "df-ai: unpaused, paused=" << (World::ReadPauseState() ? "yes" : "no") << std::endl;
-        return CR_OK;
+        bool unpaused = dwarfAI->unpause();
+        out << "df-ai: " << (unpaused ? "unpaused" : "unpause failed") << ", paused=" << (World::ReadPauseState() ? "yes" : "no") << std::endl;
+        return unpaused ? CR_OK : CR_FAILURE;
     }
 
     if (args.empty())

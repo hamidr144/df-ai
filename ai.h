@@ -67,8 +67,11 @@ public:
     void update(color_ostream & out);
 
     // Clears pending announcements and unpauses via direct state
-    // only (World::SetPauseState). Safe with no map/world loaded.
-    void unpause();
+    // only (World::SetPauseState). Returns false when no map/world
+    // is loaded, or when the game is still paused afterwards (e.g.
+    // a UI screen holds the pause, which state APIs alone cannot
+    // clear). Safe with no map/world loaded.
+    bool unpause();
 
     static std::string describe_room(room *r, bool html = false);
     static std::string describe_furniture(furniture *f, bool html = false);

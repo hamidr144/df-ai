@@ -75,6 +75,10 @@ void Camera::update(color_ostream &)
     // below reject this pass, so a transient guard failure cannot
     // cause a burst of recentring once the view returns.
     ++update_counter;
+    if (update_counter > 1000000)
+    {
+        update_counter = 0;
+    }
     if ((update_counter % 100) != 0)
     {
         return;
@@ -97,8 +101,11 @@ void Camera::update(color_ostream &)
     if (plotinfo->follow_unit != -1)
     {
         df::unit *u = df::unit::find(plotinfo->follow_unit);
-        if (!u)
+        if (!u || Units::isKilled(u))
         {
+            // Removed, or killed but still findable in
+            // world->units.active for a while: do not keep
+            // centring on a corpse.
             plotinfo->follow_unit = -1;
             return;
         }
@@ -143,7 +150,10 @@ std::string Camera::status()
     int32_t view_x = 0;
     int32_t view_y = 0;
     int32_t view_z = 0;
-    if (Gui::getViewCoords(view_x, view_y, view_z))
+    // Gui::getViewCoords dereferences the window globals without a
+    // null check, so only read them while the fortress view (which
+    // owns them) is showing, mirroring update().
+    if (Gui::getViewscreenByType<df::viewscreen_dwarfmodest>(0) && Gui::getViewCoords(view_x, view_y, view_z))
     {
         str << "view (" << view_x << ", " << view_y << ", " << view_z << ")";
     }
@@ -157,7 +167,14 @@ std::string Camera::status()
         if (df::unit *u = df::unit::find(plotinfo->follow_unit))
         {
             df::coord pos = Units::getPosition(u);
-            str << ", following unit " << plotinfo->follow_unit << " at (" << pos.x << ", " << pos.y << ", " << pos.z << ")";
+            if (Maps::isValidTilePos(pos))
+            {
+                str << ", following unit " << plotinfo->follow_unit << " at (" << pos.x << ", " << pos.y << ", " << pos.z << ")";
+            }
+            else
+            {
+                str << ", following unit " << plotinfo->follow_unit << " (invalid position)";
+            }
         }
         else
         {
@@ -169,7 +186,14 @@ std::string Camera::status()
         if (df::item *item = df::item::find(plotinfo->follow_item))
         {
             df::coord pos = Items::getPosition(item);
-            str << ", following item " << plotinfo->follow_item << " at (" << pos.x << ", " << pos.y << ", " << pos.z << ")";
+            if (Maps::isValidTilePos(pos))
+            {
+                str << ", following item " << plotinfo->follow_item << " at (" << pos.x << ", " << pos.y << ", " << pos.z << ")";
+            }
+            else
+            {
+                str << ", following item " << plotinfo->follow_item << " (invalid position)";
+            }
         }
         else
         {

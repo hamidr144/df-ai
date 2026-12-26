@@ -16,7 +16,7 @@ class Camera
     // plugin_onupdate passes seen while the camera is enabled.
     // update() acts only every 100th pass so it does not fight the
     // user scrolling the view.
-    int32_t update_counter;
+    uint32_t update_counter;
 
 public:
     Camera(AI & ai);

@@ -204,7 +204,7 @@ void Config::save(color_ostream & out)
     setComment(v["embark_options"], options, "// site finder options. -1 is \"N/A\", 0 is the first option, 1 is the second, and so on.");
 
     setComment(v["world_size"], Json::Int(world_size), "// 0: pocket, 1: smaller, 2: small, 3: medium, 4: large");
-    setComment(v["camera"], camera, "// true or false: should the AI automatically follow dwarves it thinks are interesting?");
+    setComment(v["camera"], camera, "// true or false: centre the view on plotinfo->follow_unit / follow_item (set by the player or other tools)? df-ai does not choose follow targets itself.");
     setComment(v["fps_meter"], fps_meter, "// true or false: should the AI hide the FPS meter when in a menu? (the FPS meter is always hidden in lockstep mode)");
     setComment(v["manage_labors"], manage_labors, "// the name of a DFHack plugin that manages labors, in quotes, or \"\" for no automated labor management. \"autolabor\" and \"labormanger\" are specifically supported.");
     setComment(v["manage_nobles"], manage_nobles, "// true or false: should the AI assign administrators in the fortress?");

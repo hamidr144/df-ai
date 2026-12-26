@@ -8,11 +8,11 @@
 
 REQUIRE_GLOBAL(world);
 
-void AI::unpause()
+bool AI::unpause()
 {
     if (!Core::getInstance().isMapLoaded() || !Core::getInstance().isWorldLoaded() || !world)
     {
-        return;
+        return false;
     }
     // World::ReadPauseState() counts pending announcements as paused,
     // so the popups must be gone before SetPauseState(false) can take
@@ -20,7 +20,7 @@ void AI::unpause()
     // is nothing to do.
     if (!World::ReadPauseState() && world->status.popups.empty())
     {
-        return;
+        return true;
     }
     // Popups are heap-allocated (see Gui::showPopupAnnouncement);
     // delete each one before clearing the vector so none leak.
@@ -30,4 +30,9 @@ void AI::unpause()
     }
     world->status.popups.clear();
     World::SetPauseState(false);
+    // SetPauseState only clears *pause_state; a UI screen holding
+    // the pause (ReadPauseState terms such as info.open) keeps the
+    // game paused, which state APIs alone cannot clear. Report the
+    // truth instead of claiming success.
+    return !World::ReadPauseState();
 }
