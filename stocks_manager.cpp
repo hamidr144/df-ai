@@ -1,6 +1,7 @@
 #include "ai.h"
 #include "stocks.h"
 
+#include "df/building.h"
 #include "df/global_objects.h"
 #include "df/manager_order.h"
 #include "df/manager_order_template.h"
