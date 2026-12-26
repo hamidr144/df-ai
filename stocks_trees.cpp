@@ -5,6 +5,8 @@
 #include "modules/Maps.h"
 
 #include "df/global_objects.h"
+#include "df/job.h"
+#include "df/job_skill.h"
 #include "df/plant.h"
 #include "df/plant_tree_info.h"
 #include "df/plant_tree_tile.h"
@@ -15,8 +17,14 @@ REQUIRE_GLOBAL(world);
 
 namespace
 {
-constexpr int32_t kWoodTarget = 10;
-constexpr int32_t kTreesPerUpdate = 3;
+constexpr int32_t kWoodTarget = 30;
+constexpr int32_t kTreesPerUpdate = 1;
+// A felled tree yields roughly a dozen logs; count each pending
+// FellTree job as this much wood so marking stops while earlier
+// designations are still unfelled (gating on free wood alone marked
+// ~24 trees per tree felled, flooding the queue with ~900 FellTree
+// jobs that starved door/bed construction on region44).
+constexpr int32_t kWoodPerPendingTree = 5;
 
 bool tree_revealed(df::plant *tree)
 {
@@ -63,7 +71,16 @@ void Stocks::designate_trees(color_ostream & out)
     }
     auto it = count_free.find(stock_item::wood);
     int32_t free_wood = it == count_free.end() ? 0 : it->second;
-    if (free_wood >= kWoodTarget)
+    int32_t pending_fell = 0;
+    for (auto *job : world->jobs.list)
+    {
+        if (job && ENUM_ATTR(job_type, type, job->job_type) == job_type_class::Gathering &&
+            ENUM_ATTR(job_type, skill, job->job_type) == job_skill::WOODCUTTING)
+        {
+            pending_fell++;
+        }
+    }
+    if (free_wood + kWoodPerPendingTree * pending_fell >= kWoodTarget)
     {
         return;
     }
