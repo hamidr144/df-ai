@@ -33,10 +33,22 @@ df::coord Plan::find_tree_base(df::coord t, df::plant **ptree)
         }
 
         df::coord s = tree->pos - df::coord(tree->tree_info->dim_x / 2, tree->tree_info->dim_y / 2, 0);
-        if (t.x < s.x || t.y < s.y || t.z < s.z ||
+        if (t.x < s.x || t.y < s.y ||
             t.x >= s.x + tree->tree_info->dim_x ||
-            t.y >= s.y + tree->tree_info->dim_y ||
-            t.z >= s.z + tree->tree_info->body_height)
+            t.y >= s.y + tree->tree_info->dim_y)
+        {
+            return false;
+        }
+        // Tree roots occupy the layer directly below the trunk base,
+        // outside the body array (indexed from s.z). They belong to
+        // the tree whose footprint covers (x, y): felling the tree
+        // clears them. Without this, dig_tile bailed on every roots
+        // tile and the access chain stalled (region51).
+        if (t.z == s.z - 1)
+        {
+            return true;
+        }
+        if (t.z < s.z || t.z >= s.z + tree->tree_info->body_height)
         {
             return false;
         }
