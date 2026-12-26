@@ -343,9 +343,30 @@ int32_t Plan::furnish_room(color_ostream & out, room *r)
     int32_t queued = 0;
     for (auto *f : r->layout)
     {
-        if (f->type == layout_type::none || f->ignore || f->bld_id >= 0)
+        if (f->type == layout_type::none || f->ignore)
         {
             continue;
+        }
+        if (f->bld_id >= 0)
+        {
+            // A recorded id is not proof the building exists: DF
+            // removes queued buildings whose construction is
+            // cancelled, and completed ones can vanish too (region40:
+            // beds 16/18/20 and doors 17/19/21 were gone while the
+            // plan kept their ids, so the rooms stayed dug forever).
+            // Still under construction or complete: leave it alone.
+            // Vanished: forget the id and fall through to re-queue.
+            df::building *bld = df::building::find(f->bld_id);
+            if (bld)
+            {
+                continue;
+            }
+            ai.debug(out, "furniture building vanished, re-queueing: " + AI::describe_furniture(f));
+            if (r->bld_id == f->bld_id)
+            {
+                r->bld_id = -1;
+            }
+            f->bld_id = -1;
         }
         if (queued_furniture.count(f))
         {
