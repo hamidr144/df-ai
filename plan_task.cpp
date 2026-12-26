@@ -290,21 +290,32 @@ void Plan::assign_dig_jobs(color_ostream & out)
     std::set<room *> seen;
     collect_access_chain(selected_room, chain, seen);
 
-    // First genuinely unclaimed MINING posting inside the chain.
+    // First genuinely unclaimed posting inside the chain: a MINING
+    // Digging job (Dig, stairs, ramps, channels) or a WOODCUTTING
+    // Gathering job (FellTree, for tree tiles blocking a room).
     // posting_index != -1 alone does not prove a job is unclaimed:
     // addWorker() does not check for an existing UNIT_WORKER ref, so
     // a claimed-but-posted job would get a duplicate worker. Skip
     // suspended / item_lost jobs (vanilla will not claim them) and
-    // non-MINING Digging-class jobs such as CarveFortification
-    // (CUT_STONE). Job pos z is the tile above the wall for
-    // downward stairs/ramps, hence max.z + 1.
+    // other Digging-class jobs such as CarveFortification (CUT_STONE).
+    // Job pos z is the tile above the wall for downward stairs/ramps,
+    // hence max.z + 1. FellTree postings in the chain otherwise sit
+    // unclaimed for thousands of ticks (region39: dug stuck at 0/58
+    // with idle CUTWOOD dwarves), so force them like dig jobs.
     df::job *target = nullptr;
+    auto target_labor = unit_labor::MINE;
     for (auto job : world->jobs.list)
     {
         if (!job || job->posting_index == -1 ||
-            job->flags.bits.suspend || job->flags.bits.item_lost ||
-            ENUM_ATTR(job_type, type, job->job_type) != job_type_class::Digging ||
-            ENUM_ATTR(job_type, skill, job->job_type) != job_skill::MINING)
+            job->flags.bits.suspend || job->flags.bits.item_lost)
+        {
+            continue;
+        }
+        bool is_mine = ENUM_ATTR(job_type, type, job->job_type) == job_type_class::Digging &&
+                       ENUM_ATTR(job_type, skill, job->job_type) == job_skill::MINING;
+        bool is_fell = ENUM_ATTR(job_type, type, job->job_type) == job_type_class::Gathering &&
+                       ENUM_ATTR(job_type, skill, job->job_type) == job_skill::WOODCUTTING;
+        if (!is_mine && !is_fell)
         {
             continue;
         }
@@ -344,6 +355,7 @@ void Plan::assign_dig_jobs(color_ostream & out)
             if (in_rect || in_layout)
             {
                 target = job;
+                target_labor = is_fell ? unit_labor::CUTWOOD : unit_labor::MINE;
                 break;
             }
         }
@@ -367,7 +379,7 @@ void Plan::assign_dig_jobs(color_ostream & out)
         // pickaxe made this never fire: embarking dwarves arrive
         // carrying axes, with pickaxes loose on the ground.)
         if (!u || !Units::isCitizen(u) || Units::isBaby(u) || !Units::isActive(u) ||
-            u->job.current_job || !u->status.labors[unit_labor::MINE])
+            u->job.current_job || !u->status.labors[target_labor])
         {
             continue;
         }
