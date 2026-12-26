@@ -49,43 +49,56 @@ void Stocks::farmplot(color_ostream & out, room *r)
         return;
     }
 
-    // First non-tree, seed-bearing plant of this biome that is edible
-    // (raw or cooked) or drink-bearing, in any season. Deliberately
-    // simpler than the legacy four-season rotation:
-    // needs a planted, tilled farmplot to start producing food/drink.
-    for (int32_t i = 0; i < int32_t(world->raws.plants.all.size()); i++)
+    // First non-tree, seed-bearing plant of this biome, in any
+    // season. Prefer a drink-bearing plant: with no Still the farm
+    // only ever filled food stocks and drink declined from embark
+    // stock (region45: 12 -> 8 over a season). Fall back to an
+    // edible (raw or cooked) plant when the biome has no drink
+    // crop. Deliberately simpler than the legacy four-season
+    // rotation: one crop for all seasons is enough to produce.
+    for (bool drink_only : { true, false })
     {
-        df::plant_raw *p = world->raws.plants.all[i];
-        if (!p->flags.is_set(plant_biome))
+        for (int32_t i = 0; i < int32_t(world->raws.plants.all.size()); i++)
         {
-            continue;
-        }
-        if (p->flags.is_set(plant_raw_flags::TREE) || !p->flags.is_set(plant_raw_flags::SEED))
-        {
-            continue;
-        }
-        MaterialInfo pm(p->material_defs.type[plant_material_def::basic_mat],
-                        p->material_defs.idx[plant_material_def::basic_mat]);
-        if (!pm.material)
-        {
-            continue;
-        }
-        bool edible = pm.material->flags.is_set(material_flags::EDIBLE_RAW) ||
-                      pm.material->flags.is_set(material_flags::EDIBLE_COOKED);
-        if (!edible && !p->flags.is_set(plant_raw_flags::DRINK))
-        {
-            continue;
-        }
-        for (int8_t season = 0; season < 4; season++)
-        {
-            if (p->flags.is_set(df::plant_raw_flags(season)))
+            df::plant_raw *p = world->raws.plants.all[i];
+            if (!p->flags.is_set(plant_biome))
             {
-                bld->plant_id[season] = i;
+                continue;
             }
+            if (p->flags.is_set(plant_raw_flags::TREE) || !p->flags.is_set(plant_raw_flags::SEED))
+            {
+                continue;
+            }
+            MaterialInfo pm(p->material_defs.type[plant_material_def::basic_mat],
+                            p->material_defs.idx[plant_material_def::basic_mat]);
+            if (!pm.material)
+            {
+                continue;
+            }
+            bool edible = pm.material->flags.is_set(material_flags::EDIBLE_RAW) ||
+                          pm.material->flags.is_set(material_flags::EDIBLE_COOKED);
+            if (drink_only)
+            {
+                if (!p->flags.is_set(plant_raw_flags::DRINK))
+                {
+                    continue;
+                }
+            }
+            else if (!edible && !p->flags.is_set(plant_raw_flags::DRINK))
+            {
+                continue;
+            }
+            for (int8_t season = 0; season < 4; season++)
+            {
+                if (p->flags.is_set(df::plant_raw_flags(season)))
+                {
+                    bld->plant_id[season] = i;
+                }
+            }
+            bld->farm_flags.bits.seasonal_fertilize = true;
+            ai.debug(out, "planted farmplot " + AI::describe_room(r) + " with " + p->name);
+            return;
         }
-        bld->farm_flags.bits.seasonal_fertilize = true;
-        ai.debug(out, "planted farmplot " + AI::describe_room(r) + " with " + p->name);
-        return;
     }
     ai.debug(out, "stocks: no legal plants for farmplot " + AI::describe_room(r));
 }

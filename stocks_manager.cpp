@@ -4,6 +4,7 @@
 #include "df/global_objects.h"
 #include "df/manager_order.h"
 #include "df/manager_order_template.h"
+#include "df/workshop_type.h"
 #include "df/world.h"
 
 REQUIRE_GLOBAL(world);
@@ -118,6 +119,66 @@ void Stocks::queue_basic_needs(color_ostream & out)
         if (missing > 0)
         {
             add_manager_order(out, tmpl, missing);
+        }
+    }
+    // Drink: brew from whichever drink-capable crop is freer,
+    // plant or growth. Only once a Still building exists; the order
+    // is de-duplicated against existing orders for that reaction.
+    // The reaction itself resolves its reagents (plant/growth plus
+    // barrel or food storage), so the template needs no input list.
+    if (ai.find_room(room_type::workshop, [](room *r) -> bool
+        {
+            if (r->workshop_type != workshop_type::Still)
+            {
+                return false;
+            }
+            auto bld = r->dfbuilding();
+            return bld && bld->getBuildStage() == bld->getMaxBuildStage();
+        }))
+    {
+        int32_t want = num_needed(stock_item::drink);
+        auto have_it = count_free.find(stock_item::drink);
+        int32_t have = have_it == count_free.end() ? 0 : have_it->second;
+        const std::pair<stock_item::item, const char *> options[] = {
+            { stock_item::drink_plant, "BREW_DRINK_FROM_PLANT" },
+            { stock_item::drink_fruit, "BREW_DRINK_FROM_PLANT_GROWTH" },
+        };
+        int32_t best_score = -1;
+        const char *best_reaction = nullptr;
+        int32_t best_already = 0;
+        for (auto & opt : options)
+        {
+            df::manager_order_template count_tmpl;
+            count_tmpl.job_type = job_type::CustomReaction;
+            count_tmpl.reaction_name = opt.second;
+            count_tmpl.item_type = item_type::NONE;
+            count_tmpl.item_subtype = -1;
+            count_tmpl.mat_type = -1;
+            count_tmpl.mat_index = -1;
+            auto free_it = count_free.find(opt.first);
+            int32_t free_count = free_it == count_free.end() ? 0 : free_it->second;
+            int32_t already = count_manager_orders(out, count_tmpl);
+            if (free_count > 0 && free_count - already > best_score)
+            {
+                best_score = free_count - already;
+                best_reaction = opt.second;
+                best_already = already;
+            }
+        }
+        if (best_reaction)
+        {
+            int32_t missing = want - have - best_already;
+            if (missing > 0)
+            {
+                df::manager_order_template tmpl;
+                tmpl.job_type = job_type::CustomReaction;
+                tmpl.reaction_name = best_reaction;
+                tmpl.item_type = item_type::NONE;
+                tmpl.item_subtype = -1;
+                tmpl.mat_type = -1;
+                tmpl.mat_index = -1;
+                add_manager_order(out, tmpl, (missing + 4) / 5); // 5 drink per plant
+            }
         }
     }
     // Stone blocks: prefer stone, fall back to wood when no stone.

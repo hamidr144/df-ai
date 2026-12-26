@@ -384,6 +384,31 @@ void PlanSetup::find_available_blueprints_bedroom(std::vector<const room_bluepri
     });
 }
 
+void PlanSetup::find_available_blueprints_workshop(std::vector<const room_blueprint *> & available_blueprints, const std::map<std::string, size_t> & counts, const std::map<std::string, std::map<std::string, size_t>> & instance_counts, const blueprints_t & blueprints, const blueprint_plan_template & plan, df::workshop_type wtype)
+{
+    std::set<std::string> available_tags;
+    for (auto & c : room_connect)
+    {
+        for (auto & tag : c.second.second)
+        {
+            available_tags.insert(tag.first);
+        }
+    }
+
+    find_available_blueprints(available_blueprints, counts, instance_counts, blueprints, plan, available_tags, [wtype](const room_blueprint & rb) -> bool
+    {
+        for (auto r : rb.rooms)
+        {
+            if (r && r->type == room_type::workshop && r->workshop_type == wtype)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    });
+}
+
 bool PlanSetup::can_add_room(const room_blueprint & rb, df::coord pos)
 {
     for (auto c : rb.no_room)
