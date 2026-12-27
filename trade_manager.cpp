@@ -110,8 +110,7 @@ void Population::update_trading(color_ostream & out)
     if (!bld->trade_flags.bits.trader_requested)
     {
         // Raw trade_flags write: no DFHack wrapper exists for
-        // this, and it is unproven until the Windows scenario
-        //. anyone_can_trade is deliberately left
+        // this. anyone_can_trade is deliberately left
         // alone: only a broker is requested.
         bld->trade_flags.bits.trader_requested = true;
         ai.debug(out, "[trade] Requested broker at depot.");
