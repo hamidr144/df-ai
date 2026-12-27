@@ -3,22 +3,114 @@
 #include "stocks.h"
 
 #include "modules/Buildings.h"
+#include "modules/Job.h"
 #include "modules/Maps.h"
 
 #include "df/building.h"
+#include "df/building_actual.h"
+#include "df/building_design.h"
 #include "df/building_stockpilest.h"
 #include "df/building_type.h"
+#include "df/general_ref_building_holderst.h"
 #include "df/global_objects.h"
 #include "df/item.h"
+#include "df/job.h"
+#include "df/map_block.h"
+#include "df/tile_building_occ.h"
 #include "df/tile_designation.h"
 #include "df/tile_occupancy.h"
 #include "df/trap_type.h"
 #include "df/world.h"
 
 REQUIRE_GLOBAL(world);
+REQUIRE_GLOBAL(building_next_id);
 
 namespace
 {
+// Trade depots are actual buildings with no material requirements.
+// Buildings::constructWithItems() rejects an empty item list for
+// them (needsItems() is true for actual buildings other than
+// farmplots and dirt roads) and Buildings::constructAbstract()
+// rejects actual buildings, so neither exported helper can queue
+// one. Replicate the link-for-construct path used by
+// constructWithItems() minus the items: check the tiles, link the
+// building, queue a plain ConstructBuilding job at its centre,
+// and create a design if the type needs one. All fallible steps
+// run before the building is linked, so a failure leaves no
+// orphaned building behind.
+bool construct_tradedepot(df::building *bld)
+{
+    if (!bld || bld->id != -1 || !building_next_id)
+    {
+        return false;
+    }
+    auto size = Buildings::getSize(bld);
+    if (!Buildings::checkFreeTiles(size.first, size.second, bld, false, true, false, false))
+    {
+        return false;
+    }
+    auto *ref = df::allocate<df::general_ref_building_holderst>();
+    if (!ref)
+    {
+        return false;
+    }
+    auto *job = df::allocate<df::job>();
+    if (!job)
+    {
+        return false;
+    }
+
+    for (int16_t x = bld->x1; x <= bld->x2; x++)
+    {
+        for (int16_t y = bld->y1; y <= bld->y2; y++)
+        {
+            if (!Maps::getTileBlock(df::coord(x, y, bld->z)))
+            {
+                return false;
+            }
+        }
+    }
+
+    ref->building_id = (*building_next_id)++;
+    bld->id = ref->building_id;
+    world->buildings.all.push_back(bld);
+    bld->categorize(true);
+    if (bld->isSettingOccupancy())
+    {
+        for (int16_t x = bld->x1; x <= bld->x2; x++)
+        {
+            for (int16_t y = bld->y1; y <= bld->y2; y++)
+            {
+                df::map_block *block = Maps::getTileBlock(df::coord(x, y, bld->z));
+                df::coord2d btile = df::coord2d(df::coord(x, y, bld->z)) & 15;
+                block->designation[btile.x][btile.y].bits.dig = tile_dig_designation::No;
+                block->occupancy[btile.x][btile.y].bits.building = tile_building_occ::Planned;
+                block->flags.bits.update_liquid = true;
+                block->flags.bits.update_liquid_twice = true;
+            }
+        }
+    }
+    Job::checkBuildingsNow();
+
+    job->job_type = df::job_type::ConstructBuilding;
+    job->pos = df::coord(bld->centerx, bld->centery, bld->z);
+    job->mat_type = bld->mat_type;
+    job->mat_index = bld->mat_index;
+    job->general_refs.push_back(ref);
+    bld->jobs.push_back(job);
+    Job::linkIntoWorld(job);
+
+    if (bld->needsDesign())
+    {
+        if (auto *act = virtual_cast<df::building_actual>(bld))
+        {
+            act->design = new df::building_design();
+            act->design->flags.bits.rough = false;
+        }
+    }
+    return true;
+}
+
 // First free building material among blocks, boulders, then wood.
 // Workshops accept any of the three (legacy behaviour); furnaces
 // only boulders (fire-safe) per the legacy try_construct_furnace.
@@ -299,12 +391,10 @@ bool Plan::construct_room(color_ostream & out, room *r, std::ostream & reason)
     }
     case room_type::tradedepot:
     {
-        // Trade depots are fixed 5x5 and need no materials (the
+        // Trade depots are fixed 5x5 and need no materials; the
         // in-game designation queues a plain Construct building
-        // job). Try the item-taking path with no items; if the
-        // depot is not an actual building, fall back to the
-        // abstract path used for stockpiles. Both checks run
-        // before any linking, so the fallback is safe.
+        // job. Neither exported construct helper accepts them
+        // (see construct_tradedepot), so queue the job directly.
         bld = Buildings::allocInstance(r->min, building_type::TradeDepot);
         if (!bld)
         {
@@ -317,32 +407,11 @@ bool Plan::construct_room(color_ostream & out, room *r, std::ostream & reason)
             reason << "setSize(TradeDepot) failed";
             return false;
         }
-        try
+        if (!construct_tradedepot(bld))
         {
-            if (!Buildings::constructWithItems(bld, std::vector<df::item *>()))
-            {
-                reason << "constructWithItems(TradeDepot) failed";
-                delete bld;
-                return false;
-            }
-        }
-        catch (const DFHack::Error::All &)
-        {
-            try
-            {
-                if (!Buildings::constructAbstract(bld))
-                {
-                    reason << "constructAbstract(TradeDepot) failed";
-                    delete bld;
-                    return false;
-                }
-            }
-            catch (const DFHack::Error::All &)
-            {
-                reason << "constructAbstract(TradeDepot) threw";
-                delete bld;
-                return false;
-            }
+            delete bld;
+            reason << "construct(TradeDepot) failed";
+            return false;
         }
         break;
     }
