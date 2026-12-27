@@ -56,12 +56,14 @@ SET(PROJECT_SRCS
     population.cpp
     population.h
     population_military.cpp
+    trade_manager.cpp
     stocks.cpp
     stocks.h
     stocks_update.cpp
     stocks_farm.cpp
     stocks_manager.cpp
     stocks_trees.cpp
+    stocks_trade.cpp
     room.cpp
     room.h
     blueprint.cpp

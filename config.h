@@ -39,6 +39,7 @@ struct Config
     int32_t world_size;
     bool camera;
     bool military;
+    bool trade;
     bool fps_meter;
     std::string manage_labors;
     bool manage_nobles;

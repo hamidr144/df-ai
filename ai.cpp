@@ -126,6 +126,7 @@ void AI::update(color_ostream & out)
     stocks.update(out);
     plan.update(out);
     pop.update_military(out);
+    pop.update_trading(out);
     camera.update(out);
 }
 

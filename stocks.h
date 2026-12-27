@@ -68,4 +68,9 @@ public:
     // with "Needs logs" without a wood supply; only the embark
     // wagon's logs are available until trees are designated.
     void designate_trees(color_ostream & out);
+
+    // Trade predicates used by trade_manager.cpp.
+    bool willing_to_trade_item(color_ostream & out, df::item *item, bool checkContainer = true);
+    bool want_trader_item(color_ostream & out, df::item *item, const std::vector<df::item *> & already_want);
+    bool want_trader_item_more(df::item *a, df::item *b);
 };

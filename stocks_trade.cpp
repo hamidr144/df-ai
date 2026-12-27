@@ -4,6 +4,20 @@
 #include "df/general_ref.h"
 #include "df/item_foodst.h"
 
+// Local replacement for the legacy AI::describe_item, whose
+// declaration/definition live only in the uncompiled log.cpp.
+// Mirrors trade_manager.cpp's direct getItemDescription use.
+static std::string describe_item(df::item *i)
+{
+    if (!i)
+    {
+        return "(unknown item)";
+    }
+    std::string s;
+    i->getItemDescription(&s, 0);
+    return s;
+}
+
 bool Stocks::willing_to_trade_item(color_ostream & out, df::item *item, bool checkContainer)
 {
     for (auto ref : item->general_refs)
@@ -63,7 +77,7 @@ bool Stocks::willing_to_trade_item(color_ostream & out, df::item *item, bool che
 
         if (can_trade_any && not_trading)
         {
-            ai.debug(out, "not willing to move " + AI::describe_item(item) + " to trade depot: contains " + AI::describe_item(not_trading));
+            ai.debug(out, "not willing to move " + describe_item(item) + " to trade depot: contains " + describe_item(not_trading));
             return false;
         }
 
