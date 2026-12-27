@@ -21,6 +21,7 @@
 - Military management now uses DFHack state APIs when `military` is true (default false). The first squad is created with `Military::makeSquad` and filled with `Military::addToSquad`, leaving position 0 for the game; a dug, fully built barracks is assigned with `Military::updateRoomAssignments` when one is ready, without blocking squad creation. Kill-list orders are edited in `squad_order_kill_listst` state directly, with no military-layer screens or key feeds.
 - Enemy tagging now gives all-squad orders to megabeasts, semi-megabeasts, forgotten beasts, titans, demons and night creatures, and first-eligible-squad orders to undead, active invaders, marauders, underworld creatures, uninvited visitors and roaming wilderness creatures attacking a citizen. Orders are cancelled for hunting targets and units no longer active on the map.
 - Drafted soldiers now have MINE, CUTWOOD and HUNT cleared and are exempt from the usual MINE/CUTWOOD re-granting. Weapon confiscation for labour needs, dismissing soldiers for noble duties, resident mercenary drafting, and min/max military percentages are no longer part of military management.
+- Trade management now uses direct state when `trade` is true (default false), and only requests a broker and marks willing goods for trade at a fully built depot when a caravan is at the depot. DFHack 53 has no direct negotiation API, so the player still drives the trade screen and the goods exchange.
 
 ## Floor Plan
 

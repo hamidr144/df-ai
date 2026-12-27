@@ -24,6 +24,14 @@ Enemy tagging inspects active, alive, non-own-civ units at a valid, non-hidden p
 
 Drafted dwarves have MINE, CUTWOOD and HUNT cleared, and squad members are exempt from the usual MINE/CUTWOOD re-granting for citizens. df-ai no longer confiscates weapons for labour needs, dismisses soldiers for noble duties, drafts resident mercenaries, or enforces min/max military percentages.
 
+## Trade
+
+`trade` defaults to false in `dfhack-config/df-ai.json`. When it is true, a throttled pass, running after the military pass every 100th update, looks for a caravan in `AtDepot` state in `plotinfo->caravans`. Caravans still approaching are waited on and never marked; with no caravan at the depot or no fully built depot, the pass does nothing. Depot construction stays plan-driven through `generic01_depot`; df-ai only acts on a fully built depot.
+
+At a fully built depot, df-ai requests a broker by writing the depot's `trade_flags` `trader_requested` flag directly, since no DFHack wrapper exists for that write. Only a broker is requested; `anyone_can_trade` is left alone. The broker is then discovered read-only from the fortress `TRADE` position holder and checked for a `TradeAtDepot` job, since df-ai does not appoint position holders and no DFHack API exists for that. Marking waits until the broker is on that job.
+
+Goods are marked with `Items::markForTrade` when `Items::canTrade` accepts them and `Stocks::willing_to_trade_item` accepts them, with container contents respected; items already in a job are skipped. DFHack 53 has no direct negotiation API, so df-ai does not negotiate: the player still drives the trade screen and the goods exchange. The want-side predicates `want_trader_item` and `want_trader_item_more` are retained for a future negotiation port and are currently unused.
+
 [![xkcd 1223](https://imgs.xkcd.com/comics/dwarf_fortress.png "I may be the kind of person who wastes a year implementing a Turing-complete computer in Dwarf Fortress, but that makes you the kind of person who wastes ten more getting that computer to run Minecraft.")](https://xkcd.com/1223/)
 
 See the [df-ai wiki](https://github.com/BenLubar/df-ai/wiki) for more information.
