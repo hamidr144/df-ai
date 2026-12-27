@@ -44,7 +44,6 @@ struct Config
     std::string manage_labors;
     bool manage_nobles;
     uint8_t cancel_announce;
-    volatile bool lockstep;
     bool allow_pause;
 };
 

@@ -28,7 +28,6 @@ Config::Config() :
     manage_labors("autolabor"),
     manage_nobles(true),
     cancel_announce(0),
-    lockstep(false),
     allow_pause(true)
 {
     for (int32_t & opt : embark_options)
@@ -143,10 +142,6 @@ void Config::load(color_ostream & out)
             {
                 cancel_announce = v["cancel_announce"].asInt();
             }
-            if (v.isMember("lockstep"))
-            {
-                lockstep = v["lockstep"].asBool();
-            }
             if (v.isMember("allow_pause"))
             {
                 allow_pause = v["allow_pause"].asBool();
@@ -217,11 +212,10 @@ void Config::save(color_ostream & out)
     setComment(v["camera"], camera, "// true or false: centre the view on plotinfo->follow_unit / follow_item (set by the player or other tools)? df-ai does not choose follow targets itself.");
     setComment(v["military"], military, "// true or false: should the AI create and fill military squads, assign ready barracks, and issue/cancel kill-list orders from game state (no military-layer screens)?");
     setComment(v["trade"], trade, "// true or false: should the AI request a broker and mark goods for trade when a caravan is at the depot (no negotiation; goods exchange stays with the player)?");
-    setComment(v["fps_meter"], fps_meter, "// true or false: should the AI hide the FPS meter when in a menu? (the FPS meter is always hidden in lockstep mode)");
+    setComment(v["fps_meter"], fps_meter, "// true or false: should the AI hide the FPS meter when in a menu?");
     setComment(v["manage_labors"], manage_labors, "// the name of a DFHack plugin that manages labors, in quotes, or \"\" for no automated labor management. \"autolabor\" and \"labormanger\" are specifically supported.");
     setComment(v["manage_nobles"], manage_nobles, "// true or false: should the AI assign administrators in the fortress?");
     setComment(v["cancel_announce"], Json::Int(cancel_announce), "// how many job cancellation notices to show. 0: none, 1: some, 2: most, 3: all");
-    setComment(v["lockstep"], lockstep, "// true or false: should the AI make Dwarf Fortress think it's running at 100 simulation ticks, 50 graphical frames per second? this option is most useful when recording as lag will not affect animation speeds in the CMV files. the game will not accept input if this is set to true. does not work in TEXT mode.");
     setComment(v["allow_pause"], allow_pause, "// true or false: should df-ai allow the game to be paused?");
 
 #define DFAI_DEBUG_CATEGORY(x) \
