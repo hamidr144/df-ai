@@ -130,7 +130,8 @@ bool Plan::construction_complete(room *r) const
     // primary-building purposes; furniture_complete() still gates
     // the finished status.
     bool has_primary = r->type == room_type::stockpile || r->type == room_type::workshop ||
-                       r->type == room_type::furnace || r->type == room_type::farmplot;
+                       r->type == room_type::furnace || r->type == room_type::farmplot ||
+                       r->type == room_type::tradedepot;
     if (!has_primary)
     {
         return true;
@@ -293,6 +294,55 @@ bool Plan::construct_room(color_ostream & out, room *r, std::ostream & reason)
             delete bld;
             reason << "constructWithItems(Furnace) failed";
             return false;
+        }
+        break;
+    }
+    case room_type::tradedepot:
+    {
+        // Trade depots are fixed 5x5 and need no materials (the
+        // in-game designation queues a plain Construct building
+        // job). Try the item-taking path with no items; if the
+        // depot is not an actual building, fall back to the
+        // abstract path used for stockpiles. Both checks run
+        // before any linking, so the fallback is safe.
+        bld = Buildings::allocInstance(r->min, building_type::TradeDepot);
+        if (!bld)
+        {
+            reason << "allocInstance(TradeDepot) failed";
+            return false;
+        }
+        if (!Buildings::setSize(bld, r->size()))
+        {
+            delete bld;
+            reason << "setSize(TradeDepot) failed";
+            return false;
+        }
+        try
+        {
+            if (!Buildings::constructWithItems(bld, std::vector<df::item *>()))
+            {
+                reason << "constructWithItems(TradeDepot) failed";
+                delete bld;
+                return false;
+            }
+        }
+        catch (const DFHack::Error::All &)
+        {
+            try
+            {
+                if (!Buildings::constructAbstract(bld))
+                {
+                    reason << "constructAbstract(TradeDepot) failed";
+                    delete bld;
+                    return false;
+                }
+            }
+            catch (const DFHack::Error::All &)
+            {
+                reason << "constructAbstract(TradeDepot) threw";
+                delete bld;
+                return false;
+            }
         }
         break;
     }

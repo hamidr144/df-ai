@@ -458,6 +458,21 @@ void Plan::progress_construction(color_ostream & out)
         }
     }
     blocked_construction_count = 0;
+    // Outdoor trade depots need no digging: their tiles are open
+    // surface at placement, so promote a depot whose footprint is
+    // clear of trees and walls to dug and let section 2 build it.
+    // Other outdoor rooms stay out of construction as before.
+    for (room *r : rooms_and_corridors)
+    {
+        if (r && r->outdoor && r->type == room_type::tradedepot && r->status == room_status::plan)
+        {
+            std::ostringstream reason;
+            if (r->is_dug(reason))
+            {
+                r->status = room_status::dug;
+            }
+        }
+    }
     // 2. Queue primary buildings for dug rooms that have none yet.
     for (room *r : rooms_and_corridors)
     {
@@ -467,7 +482,8 @@ void Plan::progress_construction(color_ostream & out)
         {
             r->status = room_status::dug;
         }
-        if (r->status != room_status::dug || r == fort_entrance || r->outdoor ||
+        if (r->status != room_status::dug || r == fort_entrance ||
+            (r->outdoor && r->type != room_type::tradedepot) ||
             r->type == room_type::corridor || queued_construction.count(r))
         {
             continue;
@@ -505,7 +521,8 @@ void Plan::progress_construction(color_ostream & out)
             ai.stocks.farmplot(out, r);
         }
         bool has_primary = r->type == room_type::stockpile || r->type == room_type::workshop ||
-                           r->type == room_type::furnace || r->type == room_type::farmplot;
+                           r->type == room_type::furnace || r->type == room_type::farmplot ||
+                           r->type == room_type::tradedepot;
         // Farmplots fall through instead of taking this continue so
         // the planted-gated finished transition below is reachable;
         // non-farmplot rooms keep the previous behaviour exactly.

@@ -4,7 +4,10 @@
 #include "blueprint.h"
 #include "debug.h"
 
+#include "modules/Maps.h"
+
 #include "df/global_objects.h"
+#include "df/tile_designation.h"
 #include "df/world.h"
 
 REQUIRE_GLOBAL(world);
@@ -133,6 +136,49 @@ bool PlanSetup::build_from_blueprint(const blueprints_t & blueprints)
     blocked_reason = "no valid blueprint layout could be placed on this site";
     DFAI_DEBUG(blueprint, 1, "Ran out of plans. Failed to create a blueprint.");
     return false;
+}
+
+bool PlanSetup::depot_tiles_clear(const room_blueprint & rb, df::coord pos) const
+{
+    for (auto *r : rb.rooms)
+    {
+        if (!r)
+        {
+            continue;
+        }
+        for (df::coord t = r->min; t.x <= r->max.x; t.x++)
+        {
+            for (t.y = r->min.y; t.y <= r->max.y; t.y++)
+            {
+                for (t.z = r->min.z; t.z <= r->max.z; t.z++)
+                {
+                    df::coord at = pos + t;
+                    if (!Maps::isValidTilePos(at.x, at.y, at.z))
+                    {
+                        return false;
+                    }
+                    df::tiletype *tt = Maps::getTileType(at);
+                    if (!tt)
+                    {
+                        return false;
+                    }
+                    if (ENUM_ATTR(tiletype, material, *tt) == tiletype_material::TREE ||
+                        ENUM_ATTR(tiletype, material, *tt) == tiletype_material::POOL ||
+                        ENUM_ATTR(tiletype, material, *tt) == tiletype_material::RIVER ||
+                        ENUM_ATTR(tiletype, material, *tt) == tiletype_material::BROOK ||
+                        ENUM_ATTR(tiletype, shape, *tt) == tiletype_shape::WALL)
+                    {
+                        return false;
+                    }
+                    if (Maps::getTileDesignation(at)->bits.flow_size > 0)
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    return true;
 }
 
 bool PlanSetup::build_single(const blueprints_t & blueprints, const blueprint_plan_template & plan)
@@ -534,6 +580,64 @@ bool PlanSetup::build_single(const blueprints_t & blueprints, const blueprint_pl
         if (count_workshop(wtype) == 0)
         {
             DFAI_DEBUG(blueprint, 1, "No " << enum_item_key(wtype) << " workshop could be placed; continuing without one.");
+        }
+    }
+
+    // 6. Trade depot, best-effort: one generic01_depot on open
+    //    surface near the entrance, so a caravan has a reachable
+    //    depot to arrive at and trade can mark goods there. The
+    //    depot's 9x9 footprint must be clear (no trees or water)
+    //    and away from the entrance area; failure does not reject
+    //    an otherwise valid layout.
+    if (!rooms.empty())
+    {
+        std::vector<const room_blueprint *> available;
+        find_available_blueprints_depot(available, counts, instance_counts, blueprints, plan);
+        if (!available.empty())
+        {
+            df::coord anchor = rooms.front()->min;
+            size_t failures = 0;
+            bool placed = false;
+            while (!placed && failures < plan.max_failures)
+            {
+                // Count every random point tried, so a terrain
+                // with no clear footprint still terminates.
+                if (++failures >= plan.max_failures)
+                {
+                    break;
+                }
+                int16_t dx = std::uniform_int_distribution<int16_t>(-40, 40)(ai.rng);
+                int16_t dy = std::uniform_int_distribution<int16_t>(-40, 40)(ai.rng);
+                if (std::max(std::abs(dx), std::abs(dy)) < 8)
+                {
+                    continue;
+                }
+                int16_t x = anchor.x + dx;
+                int16_t y = anchor.y + dy;
+                if (x < 5 || y < 5 || x > world->map.x_count - 6 || y > world->map.y_count - 6)
+                {
+                    continue;
+                }
+                df::coord pos = Plan::surface_tile_at(x, y, true);
+                if (!pos.isValid())
+                {
+                    continue;
+                }
+                std::shuffle(available.begin(), available.end(), ai.rng);
+                for (auto *rb : available)
+                {
+                    if (!depot_tiles_clear(*rb, pos) || !try_add_room_outdoor_shared(*rb, counts, instance_counts, plan, x, y))
+                    {
+                        continue;
+                    }
+                    placed = true;
+                    break;
+                }
+            }
+            if (!placed)
+            {
+                DFAI_DEBUG(blueprint, 1, "No trade depot could be placed; continuing without one.");
+            }
         }
     }
 
