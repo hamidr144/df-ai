@@ -12,7 +12,7 @@
 - Important hauling jobs are now prioritized.
 - Military drafting now waits until all migrants leave their "migrant" state.
 - Priesthoods are now recognized once the temple reaches the required value.
-- The AI can now use custom embark profiles.
+- Removed obsolete automatic-embark sources and their configuration.
 - The AI tries to make sure there are bones available.
 - Wooden crossbows no longer have a requirement of enough pickaxes and hatchets like melee weapons do.
 - Written-on quires are no longer counted as quires for stockkeeping.
@@ -22,6 +22,7 @@
 - Enemy tagging now gives all-squad orders to megabeasts, semi-megabeasts, forgotten beasts, titans, demons and night creatures, and first-eligible-squad orders to undead, active invaders, marauders, underworld creatures, uninvited visitors and roaming wilderness creatures attacking a citizen. Orders are cancelled for hunting targets and units no longer active on the map.
 - Drafted soldiers now have MINE, CUTWOOD and HUNT cleared and are exempt from the usual MINE/CUTWOOD re-granting. Weapon confiscation for labour needs, dismissing soldiers for noble duties, resident mercenary drafting, and min/max military percentages are no longer part of military management.
 - Trade management now uses direct state when `trade` is true (default false), and only requests a broker and marks willing goods for trade at a fully built depot when a caravan is at the depot. DFHack 53 has no direct negotiation API, so the player still drives the trade screen and the goods exchange.
+- `AI::debug` now appends timestamped messages to `df-ai.log` when `write_log` is true (default true). Normal AI messages and `df-ai.log` open/write failure diagnostics use the console only when `write_console` is true. Setting `write_log` to false disables writes to `df-ai.log`. `df-ai-debug.log` remains a separate debug and assertion log.
 
 ## Floor Plan
 

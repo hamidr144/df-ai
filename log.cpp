@@ -1,6 +1,5 @@
 #include "ai.h"
 #include "camera.h"
-#include "embark.h"
 #include "plan.h"
 #include "population.h"
 
@@ -308,11 +307,6 @@ void AI::event(const std::string & name, const Json::Value & payload)
 
 std::string AI::status()
 {
-    if (is_embarking())
-    {
-        return "(embarking)";
-    }
-
     std::ostringstream str;
     str << "Plan: " << plan.status() << "\n";
     str << "Pop: " << pop.status() << "\n";
@@ -342,15 +336,6 @@ static void report_section(std::ostringstream & out, const std::string & name, M
 
 std::string AI::report(bool html)
 {
-    if (is_embarking())
-    {
-        if (html)
-        {
-            return "<i>Report is not available during embark.</i>";
-        }
-        return "";
-    }
-
     std::ostringstream str;
     report_section(str, "Plan", plan, html);
     report_section(str, "Population", pop, html);

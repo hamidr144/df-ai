@@ -8,7 +8,11 @@ Plugin for DFHack.
 
 Run `enable df-ai` in the dfhack console to start. Run `help ai` for a list of [console commands](https://github.com/BenLubar/df-ai/wiki/Console-Commands).
 
-Does not handle already started forts, but can resume from df-ai saves and handle fresh embarks. Check `dfhack-config/df-ai.json` for settings.
+Automatic embark has been removed. df-ai can resume from df-ai saves, but does not handle already started forts. Check `dfhack-config/df-ai.json` for settings.
+
+## Logging
+
+`write_console` and `write_log` default to true in `dfhack-config/df-ai.json`. `AI::debug` writes normal messages to the console when `write_console` is true and appends timestamped messages to `df-ai.log` when `write_log` is true. When `write_log` is true, `df-ai.log` open and write failures are reported through the console only when `write_console` is true. Setting `write_log` to false disables writes to `df-ai.log`. `df-ai-debug.log` is a separate file for debug and assertion messages.
 
 ## Pause and camera
 

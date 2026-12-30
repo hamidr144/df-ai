@@ -2,12 +2,6 @@
 
 #include "dfhack_shared.h"
 
-#include <array>
-
-#include "df/embark_finder_option.h"
-
-constexpr int32_t embark_options_count = df::enum_traits<df::embark_finder_option>::last_item_value + 1;
-
 struct Config
 {
     Config();
@@ -29,14 +23,10 @@ struct Config
         set(out, saved, (const volatile T &)value);
     }
 
-    bool random_embark;
-    std::string random_embark_world;
     bool write_console;
     bool write_log;
     bool record_movie;
     bool no_quit;
-    std::array<int32_t, embark_options_count> embark_options;
-    int32_t world_size;
     bool camera;
     bool military;
     bool trade;

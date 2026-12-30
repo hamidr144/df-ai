@@ -44,6 +44,7 @@ class AI
 {
 public:
     std::mt19937 rng;
+    std::ofstream logger;
     Population pop;
     Plan plan;
     Stocks stocks;

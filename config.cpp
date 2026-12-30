@@ -1,7 +1,6 @@
 #include "config.h"
 #include "debug.h"
 
-#include <algorithm>
 #include <fstream>
 #include <sstream>
 
@@ -13,14 +12,10 @@ DebugCategoryConfig debug_category_config;
 const static std::string config_name("dfhack-config/df-ai.json");
 
 Config::Config() :
-    random_embark(true),
-    random_embark_world(""),
     write_console(true),
     write_log(true),
     record_movie(false),
     no_quit(true),
-    embark_options(),
-    world_size(1),
     camera(false),
     military(false),
     trade(false),
@@ -30,15 +25,6 @@ Config::Config() :
     cancel_announce(0),
     allow_pause(true)
 {
-    for (int32_t & opt : embark_options)
-    {
-        opt = -1;
-    }
-    embark_options[embark_finder_option::DimensionX] = 3;
-    embark_options[embark_finder_option::DimensionY] = 2;
-    embark_options[embark_finder_option::AquiferLight] = 0;
-    embark_options[embark_finder_option::AquiferHeavy] = 0;
-    embark_options[embark_finder_option::Savagery] = 2;
 }
 
 void Config::load(color_ostream & out)
@@ -56,14 +42,6 @@ void Config::load(color_ostream & out)
             Json::Value v(Json::objectValue);
             f >> v;
 
-            if (v.isMember("random_embark"))
-            {
-                random_embark = v["random_embark"].asBool();
-            }
-            if (v.isMember("random_embark_world"))
-            {
-                random_embark_world = v["random_embark_world"].asString();
-            }
             if (v.isMember("write_console"))
             {
                 write_console = v["write_console"].asBool();
@@ -83,22 +61,6 @@ void Config::load(color_ostream & out)
             if (v.isMember("no_quit"))
             {
                 no_quit = v["no_quit"].asBool();
-            }
-            if (v.isMember("embark_options"))
-            {
-                auto & options = v["embark_options"];
-                FOR_ENUM_ITEMS(embark_finder_option, o)
-                {
-                    auto name = ENUM_KEY_STR(embark_finder_option, o);
-                    if (options.isMember(name))
-                    {
-                        embark_options[o] = options[name].asInt();
-                    }
-                }
-            }
-            if (v.isMember("world_size"))
-            {
-                world_size = std::min(std::max(int32_t(v["world_size"].asInt()), 0), 4);
             }
             if (v.isMember("camera"))
             {
@@ -194,21 +156,11 @@ inline void setComment(Json::Value & value, const T & t, const std::string & com
 void Config::save(color_ostream & out)
 {
     Json::Value v(Json::objectValue);
-    setComment(v["random_embark"], random_embark, "// true or false: should the AI automatically pick an embark location?");
-    setComment(v["random_embark_world"], random_embark_world, "// the name of the region to embark on, between quotes, or \"\" to generate a new world.");
     setComment(v["write_console"], write_console, "// true or false: should the AI say what it's thinking in the DFHack console?");
     setComment(v["write_log"], write_log, "// true or false: should the AI say what it's thinking in df-ai.log?");
     setComment(v["record_movie"], record_movie, "// true or false: should the AI automatically record CMV files while it plays?");
     setComment(v["no_quit"], no_quit, "// true or false: should the AI keep the game running after it loses?");
 
-    Json::Value options(Json::objectValue);
-    FOR_ENUM_ITEMS(embark_finder_option, o)
-    {
-        options[ENUM_KEY_STR(embark_finder_option, o)] = Json::Int(embark_options.at(o));
-    }
-    setComment(v["embark_options"], options, "// site finder options. -1 is \"N/A\", 0 is the first option, 1 is the second, and so on.");
-
-    setComment(v["world_size"], Json::Int(world_size), "// 0: pocket, 1: smaller, 2: small, 3: medium, 4: large");
     setComment(v["camera"], camera, "// true or false: centre the view on plotinfo->follow_unit / follow_item (set by the player or other tools)? df-ai does not choose follow targets itself.");
     setComment(v["military"], military, "// true or false: should the AI create and fill military squads, assign ready barracks, and issue/cancel kill-list orders from game state (no military-layer screens)?");
     setComment(v["trade"], trade, "// true or false: should the AI request a broker and mark goods for trade when a caravan is at the depot (no negotiation; goods exchange stays with the player)?");

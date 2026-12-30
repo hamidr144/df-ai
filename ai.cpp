@@ -76,11 +76,65 @@ std::string html_escape(const std::string & str)
     return out;
 }
 
+static void write_log_message(std::ofstream & log, const std::string & str)
+{
+    size_t pos = 0;
+    for (;;)
+    {
+        size_t end = str.find('\n', pos);
+        if (end == std::string::npos)
+        {
+            log << str.substr(pos) << '\n';
+            break;
+        }
+        log << str.substr(pos, end - pos) << "\n                 ";
+        pos = end + 1;
+    }
+    log.flush();
+}
+
 void AI::debug(color_ostream & out, const std::string & str)
 {
     if (config.write_console)
     {
         out << "df-ai: " << str << std::endl;
+    }
+
+    if (!config.write_log)
+    {
+        return;
+    }
+
+    if (logger.fail())
+    {
+        logger.close();
+        logger.clear();
+    }
+
+    if (!logger.is_open())
+    {
+        logger.open("df-ai.log", std::ios::out | std::ios::app);
+        if (!logger.is_open() || logger.fail())
+        {
+            logger.close();
+            logger.clear();
+            if (config.write_console)
+            {
+                out << "df-ai: failed to open df-ai.log." << std::endl;
+            }
+            return;
+        }
+    }
+
+    write_log_message(logger, timestamp() + " " + str);
+    if (logger.fail())
+    {
+        logger.close();
+        logger.clear();
+        if (config.write_console)
+        {
+            out << "df-ai: failed to write df-ai.log." << std::endl;
+        }
     }
 }
 
